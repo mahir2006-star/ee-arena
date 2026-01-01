@@ -1,0 +1,359 @@
+import React, { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { auth, db } from '../../firebase'; 
+import { signOut } from 'firebase/auth';
+import { doc, getDoc } from 'firebase/firestore'; 
+import { useTheme } from '../../ThemeContext';
+import { isAdmin } from '../../config';
+// ✅ IMPORT THE NEW COMPONENT
+import LeaderboardOverlay from '../../LeaderBoardOverlay';
+import { 
+  BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, 
+  PieChart, Pie, Cell, Legend 
+} from 'recharts';
+
+interface QuizMeta {
+  id: string;
+  title: string;
+  topic: string;
+  status: 'LIVE' | 'CLOSED' | 'UPCOMING' | 'EXPIRED'; 
+  questionsCount: number;
+  visibleAt?: any; 
+  expiryDate?: any; 
+}
+
+interface Submission {
+  id: string;
+  userId: string;
+  email?: string;
+  score: number;
+  submittedAt: any;
+  answers: Record<string, any>;
+}
+
+export default function AdminDashboard() {
+  const navigate = useNavigate();
+  const { theme, toggleTheme } = useTheme();
+  const user = auth.currentUser;
+
+  const [view, setView] = useState<'LIST' | 'ANALYTICS'>('LIST');
+  const [selectedQuiz, setSelectedQuiz] = useState<QuizMeta | null>(null);
+  const [quizzes, setQuizzes] = useState<QuizMeta[]>([]);
+  const [submissions, setSubmissions] = useState<Submission[]>([]);
+  const [quizQuestions, setQuizQuestions] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [selectedSubmission, setSelectedSubmission] = useState<Submission | null>(null);
+
+  // ✅ ADD LEADERBOARD STATE
+  const [showLeaderboard, setShowLeaderboard] = useState(false);
+
+  useEffect(() => {
+    if (!user) { navigate('/login'); return; }
+    if (!isAdmin(user.email)) { navigate('/student'); } 
+    else { fetchQuizzes(); }
+  }, [user, navigate]);
+
+  const formatDate = (dateInput: any) => {
+    if (!dateInput) return 'N/A';
+    let dateObj: Date | null = null;
+    try {
+      if (typeof dateInput === 'object' && 'seconds' in dateInput) {
+        dateObj = new Date(dateInput.seconds * 1000);
+      } else if (typeof dateInput === 'object' && '_seconds' in dateInput) {
+        dateObj = new Date(dateInput._seconds * 1000);
+      } else if (dateInput instanceof Date) {
+        dateObj = dateInput;
+      } else {
+        dateObj = new Date(dateInput);
+      }
+      if (dateObj && !isNaN(dateObj.getTime())) {
+        return dateObj.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+      }
+      return 'Invalid Format';
+    } catch (error) { return 'Error'; }
+  };
+
+  const fetchQuizzes = async () => {
+    try {
+      const res = await fetch('/api/admin/get-dashboard-data', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ userId: auth.currentUser?.uid })
+      });
+      const data = await res.json();
+      if(res.ok) setQuizzes(data.quizzes);
+    } catch (err) { console.error(err); } 
+    finally { setLoading(false); }
+  };
+
+  const renderStatusBadge = (quiz: QuizMeta) => {
+    const s = quiz.status;
+    let styles = "bg-slate-100 text-slate-500 border-slate-200";
+    let label:string = s;
+
+    if (s === 'LIVE') {
+        styles = "bg-green-100 text-green-700 border-green-200";
+        label = "🟢 LIVE NOW";
+    } else if (s === 'UPCOMING') {
+        styles = "bg-yellow-100 text-yellow-700 border-yellow-200";
+        label = "⏳ YET TO START";
+    } else if (s === 'EXPIRED' || s === 'CLOSED') {
+        styles = "bg-red-100 text-red-700 border-red-200";
+        label = "🔴 EXPIRED";
+    }
+
+    return (
+        <div className="flex flex-col gap-1">
+            <span className={`px-2 py-1 rounded text-[10px] font-bold border w-fit ${styles}`}>
+                {label}
+            </span>
+            <span className="text-[10px] text-slate-400 font-mono">
+                {s === 'UPCOMING' ? `Starts: ${formatDate(quiz.visibleAt)}` : `Ends: ${formatDate(quiz.expiryDate)}`}
+            </span>
+        </div>
+    );
+  };
+
+  const deleteQuiz = async (id: string) => {
+      const confirm = window.confirm("⚠️ Delete this quiz? This cannot be undone.");
+      if(!confirm) return;
+      const prev = [...quizzes];
+      setQuizzes(quizzes.filter(q => q.id !== id));
+      try {
+          await fetch('/api/admin/delete-quiz', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ userId: auth.currentUser?.uid, quizId: id })
+          });
+      } catch (err) { setQuizzes(prev); }
+  };
+
+  const handleViewResults = async (quiz: QuizMeta) => {
+    setSubmissions([]); setQuizQuestions([]); setLoading(true); setSelectedQuiz(quiz); setView('ANALYTICS');
+    try {
+      const userId = auth.currentUser?.uid;
+      const [subRes, qRes] = await Promise.all([
+          fetch('/api/admin/get-submissions', {
+              method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ userId, quizId: quiz.id })
+          }),
+          fetch('/api/admin/get-quiz-details', { 
+              method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ userId, quizId: quiz.id })
+          })
+      ]);
+      const subData = await subRes.json();
+      const qData = await qRes.json();
+      if (subRes.ok) {
+        const enriched = await Promise.all(subData.submissions.map(async (sub: any) => {
+           if (!sub.email && db) {
+                const userSnap = await getDoc(doc(db, "users", sub.userId));
+                if (userSnap.exists()) return { ...sub, email: userSnap.data().email };
+           }
+           return { ...sub, email: sub.email || "Unknown Email" };
+        }));
+        setSubmissions(enriched.sort((a: any, b: any) => b.score - a.score));
+      }
+      if (qRes.ok) setQuizQuestions(qData.questions);
+    } catch (e) { console.error(e); }
+    finally { setLoading(false); }
+  };
+
+  const exportCSV = () => {
+    if (!submissions.length) return;
+    const headers = ["User Email", "Score", "User ID", "Submitted At"];
+    const rows = submissions.map(sub => [sub.email || "N/A", sub.score, sub.userId, `"${formatDate(sub.submittedAt)}"`]);
+    const csvContent = [headers.join(","), ...rows.map(e => e.join(","))].join("\n");
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.setAttribute("download", `${selectedQuiz?.title}_Results.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
+  const getStats = () => {
+    if (submissions.length === 0) return { avg: 0, max: 0, min: 0, total: 0 };
+    const scores = submissions.map(s => s.score);
+    const sum = scores.reduce((a, b) => a + b, 0);
+    return { avg: Math.round(sum / scores.length), max: Math.max(...scores), min: Math.min(...scores), total: scores.length };
+  };
+
+  const getPerformanceData = () => submissions.map(sub => ({ name: sub.email?.split('@')[0] || 'User', score: sub.score })).slice(0, 20);
+
+  const getDistributionData = () => {
+    if (submissions.length === 0 || quizQuestions.length === 0) return [];
+    const totalPoints = quizQuestions.reduce((acc, q) => acc + (parseInt(q.points) || 1), 0);
+    const dist = [
+      { name: 'Excellent', min: 0.9, count: 0, color: '#22c55e' },
+      { name: 'Good', min: 0.7, count: 0, color: '#3b82f6' },
+      { name: 'Average', min: 0.5, count: 0, color: '#eab308' },
+      { name: 'Poor', min: 0, count: 0, color: '#ef4444' },
+    ];
+    submissions.forEach(sub => {
+      const p = totalPoints > 0 ? sub.score / totalPoints : 0;
+      if (p >= 0.9) dist[0].count++; else if (p >= 0.7) dist[1].count++; else if (p >= 0.5) dist[2].count++; else dist[3].count++;
+    });
+    return dist.filter(d => d.count > 0);
+  };
+
+  const renderUserAnswer = (question: any, answer: any) => {
+      if (answer === undefined || answer === null) return <span className="text-slate-400 italic">No Answer</span>;
+      if (question.type === 'MCQ') {
+          const isCorrect = Number(answer) === Number(question.correctIndex);
+          return (
+              <div className="text-sm">
+                  <span className={`font-bold ${isCorrect ? 'text-green-600' : 'text-red-500'}`}>{question.options[Number(answer)] || 'Selected'}</span>
+                  {!isCorrect && <span className="text-slate-400 ml-2">(Correct: {question.options[question.correctIndex]})</span>}
+              </div>
+          );
+      }
+      if (question.type === 'MATCH') {
+          return (
+            <div className="grid gap-1 mt-1">
+                {question.matchPairs?.map((pair: any, i: number) => {
+                    const isCorrect = String(answer[i]).trim() === String(pair.right).trim();
+                    return (
+                        <div key={i} className="text-xs flex gap-2">
+                            <span className="text-slate-500">{pair.left} →</span>
+                            <span className={isCorrect ? 'text-green-600 font-bold' : 'text-red-500 font-bold'}>{answer[i] || 'None'}</span>
+                        </div>
+                    )
+                })}
+            </div>
+          );
+      }
+      return <span className="text-sm font-mono">{String(answer)}</span>;
+  };
+
+  if (loading && !selectedQuiz) return <div className="min-h-screen bg-slate-950 flex items-center justify-center text-purple-400">Loading...</div>;
+
+  return (
+    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white font-sans transition-colors duration-500">
+      <header className="bg-purple-900 text-white shadow-xl sticky top-0 z-50">
+        <div className="max-w-7xl mx-auto px-6 py-4 flex justify-between items-center">
+            <h1 className="font-bold uppercase text-sm">Faculty Console</h1>
+            <div className="flex gap-4">
+                {/* ✅ LEADERBOARD BUTTON */}
+                <button 
+                  onClick={() => setShowLeaderboard(true)}
+                  className="bg-amber-500 hover:bg-amber-600 text-white px-3 py-1 rounded text-[10px] font-bold shadow-lg transition-all"
+                >
+                  🏆 RANKINGS
+                </button>
+                <button onClick={toggleTheme}>{theme === 'dark' ? '☀️' : '🌙'}</button>
+                <button onClick={() => signOut(auth).then(() => navigate('/login'))} className="bg-red-500/20 px-3 py-1 rounded text-[10px] font-bold">LOGOUT</button>
+            </div>
+        </div>
+      </header>
+
+      <main className="max-w-7xl mx-auto px-6 py-8">
+        {view === 'LIST' && (
+           <>
+            <div className="flex justify-between items-end mb-6">
+              <h2 className="text-2xl font-bold">Mission Control</h2>
+              <button onClick={() => navigate('/admin/create')} className="px-6 py-3 bg-purple-600 hover:bg-purple-700 text-white font-bold rounded-lg">+ Create Quiz</button>
+            </div>
+            <div className="bg-white dark:bg-slate-900 rounded-xl shadow-lg border border-gray-200 dark:border-slate-800 overflow-hidden">
+              <table className="w-full text-left">
+                <thead className="bg-gray-50 dark:bg-slate-800 text-slate-500 text-xs uppercase font-bold">
+                  <tr><th className="p-4">Status</th><th className="p-4">Title</th><th className="p-4 text-center">Qs</th><th className="p-4 text-right">Actions</th></tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100 dark:divide-slate-800">
+                  {quizzes.map((quiz) => (
+                    <tr key={quiz.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/50">
+                      <td className="p-4">{renderStatusBadge(quiz)}</td>
+                      <td className="p-4 font-bold">{quiz.title}</td>
+                      <td className="p-4 text-center font-bold">{quiz.questionsCount || 0}</td>
+                      <td className="p-4 flex justify-end gap-3 items-center pt-6">
+                        <button onClick={() => handleViewResults(quiz)} className="text-purple-500 font-bold text-xs hover:underline">📊 Results</button>
+                        <button onClick={() => navigate(`/admin/edit/${quiz.id}`)} className="text-blue-500 font-bold text-xs hover:underline">✏️ Edit</button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+           </>
+        )}
+
+        {view === 'ANALYTICS' && selectedQuiz && (
+          <div className="animate-fade-in-up">
+            <div className="flex justify-between items-center mb-6">
+                <button onClick={() => setView('LIST')} className="text-sm font-bold text-slate-500 hover:text-purple-500 transition">← Back</button>
+                <button onClick={exportCSV} className="bg-green-600 text-white px-4 py-2 rounded text-sm font-bold">📥 Export CSV</button>
+            </div>
+            {loading ? <div className="text-center py-20 font-bold">Analyzing Data...</div> : (
+              <>
+                <div className="grid grid-cols-4 gap-4 mb-8">
+                   <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-gray-200 dark:border-slate-800 text-center"><p className="text-xs text-slate-400 font-bold uppercase">Average</p><p className="text-3xl font-black text-purple-500">{getStats().avg}</p></div>
+                   <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-gray-200 dark:border-slate-800 text-center"><p className="text-xs text-slate-400 font-bold uppercase">Total</p><p className="text-3xl font-black text-blue-500">{getStats().total}</p></div>
+                   <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-gray-200 dark:border-slate-800 text-center"><p className="text-xs text-slate-400 font-bold uppercase">Max</p><p className="text-3xl font-black text-green-500">{getStats().max}</p></div>
+                   <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-gray-200 dark:border-slate-800 text-center"><p className="text-xs text-slate-400 font-bold uppercase">Min</p><p className="text-3xl font-black text-red-500">{getStats().min}</p></div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8">
+                    <div className="bg-white dark:bg-slate-900 p-6 rounded-2xl border border-gray-200 dark:border-slate-800 h-80">
+                      <h3 className="text-xs font-bold text-slate-400 uppercase mb-4">Distribution</h3>
+                      <ResponsiveContainer><PieChart><Pie data={getDistributionData()} cx="50%" cy="50%" innerRadius={60} outerRadius={80} dataKey="count">{getDistributionData().map((e, i) => <Cell key={i} fill={e.color} />)}</Pie><RechartsTooltip contentStyle={{backgroundColor: '#1e293b', border: 'none', borderRadius: '8px', color: '#fff'}} /><Legend /></PieChart></ResponsiveContainer>
+                    </div>
+                    <div className="bg-white dark:bg-slate-900 p-6 rounded-2xl border border-gray-200 dark:border-slate-800 h-80">
+                      <h3 className="text-xs font-bold text-slate-400 uppercase mb-4">Top Performers</h3>
+                      <ResponsiveContainer><BarChart data={getPerformanceData()} layout="vertical"><CartesianGrid strokeDasharray="3 3" horizontal={false} opacity={0.1} /><XAxis type="number" hide /><YAxis dataKey="name" type="category" width={80} tick={{fontSize: 10, fill: '#94a3b8'}} axisLine={false} /><RechartsTooltip contentStyle={{backgroundColor: '#1e293b', border: 'none', color: '#fff'}} /><Bar dataKey="score" fill="#8b5cf6" radius={[0, 4, 4, 0]} /></BarChart></ResponsiveContainer>
+                    </div>
+                </div>
+
+                <div className="bg-white dark:bg-slate-900 rounded-2xl border border-gray-200 dark:border-slate-800 overflow-hidden">
+                  <table className="w-full text-left">
+                    <thead className="bg-gray-50 dark:bg-slate-800 text-xs uppercase text-slate-500 font-bold">
+                      <tr><th className="p-4">Email</th><th className="p-4">Score</th><th className="p-4">Submitted At</th><th className="p-4 text-right">Action</th></tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-100 dark:divide-slate-800">
+                      {submissions.map((sub) => (
+                        <tr key={sub.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/50">
+                          <td className="p-4 font-mono text-sm">{sub.email}</td>
+                          <td className="p-4 font-bold">{sub.score}</td>
+                          <td className="p-4 text-xs text-slate-400">{formatDate(sub.submittedAt)}</td>
+                          <td className="p-4 text-right"><button onClick={() => setSelectedSubmission(sub)} className="text-xs font-bold text-purple-500 hover:underline">View Answers</button></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
+          </div>
+        )}
+      </main>
+
+      {selectedSubmission && (
+         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+             <div className="bg-white dark:bg-slate-900 w-full max-w-2xl rounded-2xl p-6 h-[85vh] flex flex-col relative border border-slate-200 dark:border-slate-700">
+                <button onClick={() => setSelectedSubmission(null)} className="absolute top-4 right-4 text-slate-400 hover:text-red-500 font-bold text-xl">✕</button>
+                <div className="mb-6 border-b border-gray-100 dark:border-slate-800 pb-4">
+                    <h2 className="text-xl font-bold">{selectedSubmission.email}</h2>
+                    <p className="text-xs text-slate-400">Submitted: {formatDate(selectedSubmission.submittedAt)}</p>
+                    <p className="text-3xl font-black text-purple-600 mt-2">{selectedSubmission.score} Points</p>
+                </div>
+                <div className="overflow-y-auto flex-1 space-y-6 pr-2">
+                    {quizQuestions.map((q, idx) => (
+                        <div key={idx} className="bg-slate-50 dark:bg-slate-800/50 p-5 rounded-xl border border-gray-100 dark:border-slate-800">
+                            <span className="text-[10px] uppercase font-bold bg-slate-200 dark:bg-slate-700 px-2 py-1 rounded text-slate-500 mb-2 inline-block">Q{idx+1} • {q.type}</span>
+                            <p className="font-bold mb-4 text-sm">{q.text}</p>
+                            <div className="pl-4 border-l-2 border-slate-300 dark:border-slate-600">{renderUserAnswer(q, selectedSubmission.answers[idx])}</div>
+                        </div>
+                    ))}
+                </div>
+             </div>
+         </div>
+      )}
+
+      {/* ✅ ADD THE OVERLAY TO THE BOTTOM */}
+      <LeaderboardOverlay 
+        isOpen={showLeaderboard} 
+        onClose={() => setShowLeaderboard(false)} 
+      />
+    </div>
+  );
+}
