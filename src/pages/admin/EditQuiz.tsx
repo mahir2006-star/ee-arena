@@ -195,7 +195,7 @@ export default function EditQuiz() {
     setQuestions(newQ);
   };
 
-  // --- SAVE & REGRADE (VIA API) ---
+  // --- SAVE & REGRADE (UPDATED WITH TIMEZONE FIX) ---
   const handleSave = async (shouldRegrade: boolean) => {
     if (!quizId) return;
     if(!meta.expiry || !meta.visibleAt) { alert("Please ensure dates are valid."); return; }
@@ -203,6 +203,17 @@ export default function EditQuiz() {
     setProcessing(true);
 
     try {
+      // 🕒 FIX: Convert Local Browser Time to UTC ISO String
+      // This ensures the backend receives the correct absolute time
+      const visibleAtISO = new Date(meta.visibleAt).toISOString();
+      const expiryISO = new Date(meta.expiry).toISOString();
+
+      const metaPayload = {
+          ...meta,
+          visibleAt: visibleAtISO,
+          expiry: expiryISO
+      };
+
       // 🚀 CALL SECURE ADMIN API
       const res = await fetch('/api/admin/edit-quiz', {
           method: 'POST',
@@ -210,7 +221,7 @@ export default function EditQuiz() {
           body: JSON.stringify({
               userId: user?.uid,
               quizId,
-              meta,
+              meta: metaPayload, // <--- Using the fixed payload
               questions,
               shouldRegrade
           })
