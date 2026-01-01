@@ -2,7 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useTheme } from '../ThemeContext';
 import { auth } from '../firebase'; 
-import { isAdmin } from '../config'; // <--- Import logic
+import { isAdmin } from '../config'; 
+
 type QuizMode = 'TAKE' | 'REVIEW_RESTRICTED' | 'REVIEW_FULL';
 
 export default function QuizPage() {
@@ -27,22 +28,37 @@ export default function QuizPage() {
   const [mediaIndex, setMediaIndex] = useState(0);
   const [selectedLeft, setSelectedLeft] = useState<number | null>(null);
   const [checkingAuth, setCheckingAuth] = useState(true);
+
+  // Slider Ref
+  const sliderRef = React.useRef<HTMLDivElement>(null);
+
+  const scrollSlider = (direction: 'left' | 'right') => {
+    if (sliderRef.current) {
+      const scrollAmount = sliderRef.current.offsetWidth * 0.8; 
+      sliderRef.current.scrollBy({
+        left: direction === 'left' ? -scrollAmount : scrollAmount,
+        behavior: 'smooth'
+      });
+    }
+  };
+
+  // 1. AUTH CHECK
   useEffect(() => {
       const unsubscribe = auth.onAuthStateChanged((user) => {
-        if (user) {
-        } else {
+        if (!user) {
           navigate('/login');
           setCheckingAuth(false);
         }
       });
       return () => unsubscribe();
     }, [navigate]);
+
+  // 2. INIT & DATA FETCHING (WITH SHUFFLE)
   useEffect(() => {
     const init = async () => {
       if (!quizId || !auth.currentUser) return;
       
       try {
-        // Minimal delay to prevent flickering on fast connections
         const start = Date.now();
         
         const res = await fetch('/api/get-quiz', {
@@ -62,8 +78,26 @@ export default function QuizPage() {
         const elapsed = Date.now() - start;
         if (elapsed < 500) await new Promise(r => setTimeout(r, 500 - elapsed));
         
+        // 🔀 SHUFFLE LOGIC: Randomize Right Column for Match Questions
+        const processedQuestions = data.questions.map((q: any) => {
+            if (q.type === 'MATCH' && q.matchPairs) {
+                // Extract right-side values
+                const rights = q.matchPairs.map((p: any) => p.right);
+                
+                // Fisher-Yates Shuffle
+                for (let i = rights.length - 1; i > 0; i--) {
+                    const j = Math.floor(Math.random() * (i + 1));
+                    [rights[i], rights[j]] = [rights[j], rights[i]];
+                }
+                
+                // Attach shuffled array to question object
+                return { ...q, shuffledRights: rights };
+            }
+            return q;
+        });
+
         setMode(data.mode as QuizMode);
-        setQuestions(data.questions);
+        setQuestions(processedQuestions); // <--- Use processed questions
         setTimeLeft(data.timeLeft);
         if (data.savedAnswers) setAnswers(data.savedAnswers);
         
@@ -81,7 +115,7 @@ export default function QuizPage() {
     init();
   }, [quizId, navigate]);
 
-  // 2. LOCAL TIMER (Same as before)
+  // 3. LOCAL TIMER
   useEffect(() => {
     if (loading || mode !== 'TAKE' || timeLeft <= 0) return;
     const timer = setInterval(() => {
@@ -96,19 +130,8 @@ export default function QuizPage() {
     }, 1000);
     return () => clearInterval(timer);
   }, [loading, mode, timeLeft]);
-  // At the top of your QuizPage component
-const sliderRef = React.useRef<HTMLDivElement>(null);
 
-const scrollSlider = (direction: 'left' | 'right') => {
-  if (sliderRef.current) {
-    const scrollAmount = sliderRef.current.offsetWidth * 0.8; // Move by 80% of the width
-    sliderRef.current.scrollBy({
-      left: direction === 'left' ? -scrollAmount : scrollAmount,
-      behavior: 'smooth'
-    });
-  }
-};
-  // 3. SUBMIT (Same as before)
+  // 4. SUBMIT
   const handleSubmit = async (auto = false) => {
     if (mode !== 'TAKE') return;
     setLoading(true);
@@ -120,7 +143,7 @@ const scrollSlider = (direction: 'left' | 'right') => {
             body: JSON.stringify({
                 quizId,
                 userId: auth.currentUser?.uid,
-                userEmail: auth.currentUser?.email, // ✅ CRITICAL: Added this for the Sync Engine
+                userEmail: auth.currentUser?.email, 
                 answers
             })
         });
@@ -128,8 +151,6 @@ const scrollSlider = (direction: 'left' | 'right') => {
         const result = await res.json();
         
         if (res.ok) {
-            // ✅ We don't reveal the score anymore here (result.score) 
-            // because points only "count" after the quiz expires.
             alert(auto ? "Time Expired. Mission Data Saved." : "Mission Data Encrypted and Saved. Results will be declassified after the deadline.");
             navigate('/student');
         } else {
@@ -145,6 +166,7 @@ const scrollSlider = (direction: 'left' | 'right') => {
 
   const formatTime = (s: number) => `${Math.floor(s / 60)}:${s % 60 < 10 ? '0' : ''}${s % 60}`;
   const handleAnswer = (val: any) => { if (mode === 'TAKE') setAnswers({ ...answers, [currentQ]: val }); };
+  
   const handleMatch = (leftIdx: number, rightVal: string) => {
       if (mode !== 'TAKE') return;
       const currentMatches = (answers[currentQ] as Record<string, string>) || {};
@@ -155,10 +177,9 @@ const scrollSlider = (direction: 'left' | 'right') => {
 
   const q = questions[currentQ];
   
-  // ✅ NEW: SKELETON LOADER UI
+  // SKELETON LOADER UI
   if (loading) return (
     <div className="min-h-screen bg-gray-50 dark:bg-slate-900 font-sans flex flex-col transition-colors duration-500">
-        {/* Skeleton Header */}
         <header className="px-6 py-4 flex justify-between items-center border-b border-gray-200 dark:border-slate-800 bg-white dark:bg-slate-900">
             <div className="flex gap-4">
                 <div className="h-6 w-24 bg-gray-200 dark:bg-slate-800 rounded animate-pulse"></div>
@@ -166,19 +187,13 @@ const scrollSlider = (direction: 'left' | 'right') => {
             </div>
             <div className="h-8 w-20 bg-gray-200 dark:bg-slate-800 rounded animate-pulse"></div>
         </header>
-
-        {/* Skeleton Content */}
         <main className="flex-grow flex flex-col items-center justify-start pt-10 p-6">
             <div className="w-full max-w-4xl">
-                {/* Skeleton Progress Bar */}
                 <div className="w-full h-1 bg-gray-200 dark:bg-slate-800 rounded-full mb-8 overflow-hidden">
                     <div className="h-full w-1/3 bg-gray-300 dark:bg-slate-700 animate-pulse"></div>
                 </div>
-
-                {/* Skeleton Card */}
                 <div className="bg-white dark:bg-slate-900 p-8 rounded-3xl shadow-xl border border-gray-100 dark:border-slate-800">
                     <div className="h-8 w-3/4 bg-gray-200 dark:bg-slate-800 rounded mb-8 animate-pulse"></div>
-                    
                     <div className="space-y-4">
                         {[1, 2, 3, 4].map(i => (
                             <div key={i} className="h-16 w-full bg-gray-100 dark:bg-slate-800 rounded-xl animate-pulse"></div>
@@ -187,8 +202,6 @@ const scrollSlider = (direction: 'left' | 'right') => {
                 </div>
             </div>
         </main>
-        
-        {/* Skeleton Footer */}
         <div className="fixed bottom-0 left-0 w-full bg-white dark:bg-slate-900 border-t border-gray-200 dark:border-slate-800 p-4">
              <div className="max-w-4xl mx-auto flex justify-between">
                  <div className="h-10 w-24 bg-gray-200 dark:bg-slate-800 rounded-xl animate-pulse"></div>
@@ -218,7 +231,7 @@ const scrollSlider = (direction: 'left' | 'right') => {
               mode === 'REVIEW_RESTRICTED' ? 'bg-amber-100 text-amber-700' :
               'bg-emerald-100 text-emerald-700'
           }`}>
-             {mode === 'TAKE' ? 'Live Mission' : mode === 'REVIEW_RESTRICTED' ? 'Submitted' : 'Graded'}
+              {mode === 'TAKE' ? 'Live Mission' : mode === 'REVIEW_RESTRICTED' ? 'Submitted' : 'Graded'}
           </span>
           <span className="text-slate-500 dark:text-slate-400 text-sm font-mono">Q{currentQ + 1} / {questions.length}</span>
         </div>
@@ -278,6 +291,14 @@ const scrollSlider = (direction: 'left' | 'right') => {
                                 <button onClick={() => setMediaIndex(i => i === 0 ? q.media.length - 1 : i - 1)} className="absolute left-4 p-2 bg-black/50 text-white rounded-full">←</button>
                                 <button onClick={() => setMediaIndex(i => i === q.media.length - 1 ? 0 : i + 1)} className="absolute right-4 p-2 bg-black/50 text-white rounded-full">→</button>
                             </>
+                        )}
+                        {/* PDF Fallback Link */}
+                        {isPDF(currentMediaUrl) && (
+                            <div className="absolute bottom-4 right-4 z-10">
+                                <a href={currentMediaUrl} target="_blank" rel="noreferrer" className="bg-slate-900 text-white text-xs px-3 py-2 rounded-lg shadow hover:bg-black">
+                                    Download PDF ⬇
+                                </a>
+                            </div>
                         )}
                     </div>
                 )}
@@ -366,19 +387,21 @@ const scrollSlider = (direction: 'left' | 'right') => {
                                 })}
                             </div>
 
-                            {/* RIGHT COLUMN */}
+                            {/* RIGHT COLUMN (SHUFFLED) */}
                             <div className="flex flex-col gap-3">
                                 <h4 className="text-xs font-bold text-slate-400 uppercase text-center tracking-widest mb-2">Column B</h4>
-                                {q.matchPairs?.map((pair: any, idx: number) => {
+                                {q.shuffledRights?.map((rightVal: string, idx: number) => {
                                     const currentMatches = (answers[currentQ] as Record<string, string>) || {};
-                                    const isUsed = Object.values(currentMatches).includes(pair.right);
-                                    const isLinkedToSelection = selectedLeft !== null && currentMatches[selectedLeft] === pair.right;
+                                    // Check if this right-side value is already used in any pair
+                                    const isUsed = Object.values(currentMatches).includes(rightVal);
+                                    // Check if this specific item is the one linked to the currently selected Left item
+                                    const isLinkedToSelection = selectedLeft !== null && currentMatches[selectedLeft] === rightVal;
 
                                     return (
                                         <button
                                             key={idx}
                                             disabled={mode !== 'TAKE' || selectedLeft === null}
-                                            onClick={() => selectedLeft !== null && handleMatch(selectedLeft, pair.right)}
+                                            onClick={() => selectedLeft !== null && handleMatch(selectedLeft, rightVal)}
                                             className={`w-full p-4 rounded-xl border text-left text-sm font-medium transition-all
                                                 ${isLinkedToSelection 
                                                     ? 'bg-purple-500 text-white border-purple-500 shadow-md transform scale-105' 
@@ -389,7 +412,7 @@ const scrollSlider = (direction: 'left' | 'right') => {
                                                             : 'bg-white dark:bg-slate-800 border-gray-200 dark:border-slate-700 opacity-50'
                                                 }`}
                                         >
-                                            {pair.right}
+                                            {rightVal}
                                         </button>
                                     );
                                 })}
@@ -450,84 +473,56 @@ const scrollSlider = (direction: 'left' | 'right') => {
                         )}
                     </div>
                 )}
-{/* ✅ CLOUDINARY SOLUTION SLIDER WITH WORKING BUTTONS */}
-{mode === 'REVIEW_FULL' && q.solutionMedia && q.solutionMedia.length > 0 && (
-  <div className="mt-10 pt-8 border-t-2 border-dashed border-slate-100 dark:border-slate-700">
-    <div className="flex justify-between items-end mb-6">
-      <div>
-        <h4 className="text-sm font-black text-slate-900 dark:text-white uppercase tracking-tighter flex items-center gap-2">
-          <span className="p-1.5 bg-emerald-100 dark:bg-emerald-900/40 rounded-md text-emerald-600">📖</span>
-          Solution Deep-Dive
-        </h4>
-        <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mt-1">
-          {q.solutionMedia.length} declassified files • Swipe or use arrows
-        </p>
-      </div>
 
-      {/* Manual Navigation Buttons (Visible on Desktop) */}
-      <div className="hidden md:flex gap-2">
-        <button 
-          onClick={() => scrollSlider('left')}
-          className="w-8 h-8 rounded-full border border-slate-200 dark:border-slate-700 flex items-center justify-center hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-        >
-          ←
-        </button>
-        <button 
-          onClick={() => scrollSlider('right')}
-          className="w-8 h-8 rounded-full border border-slate-200 dark:border-slate-700 flex items-center justify-center hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-        >
-          →
-        </button>
-      </div>
-    </div>
+                {/* SOLUTION SLIDER */}
+                {mode === 'REVIEW_FULL' && q.solutionMedia && q.solutionMedia.length > 0 && (
+                  <div className="mt-10 pt-8 border-t-2 border-dashed border-slate-100 dark:border-slate-700">
+                    <div className="flex justify-between items-end mb-6">
+                      <div>
+                        <h4 className="text-sm font-black text-slate-900 dark:text-white uppercase tracking-tighter flex items-center gap-2">
+                          <span className="p-1.5 bg-emerald-100 dark:bg-emerald-900/40 rounded-md text-emerald-600">📖</span>
+                          Solution Deep-Dive
+                        </h4>
+                        <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mt-1">
+                          {q.solutionMedia.length} declassified files • Swipe or use arrows
+                        </p>
+                      </div>
 
-    {/* Scroll Container */}
-    <div className="relative">
-      <div 
-        ref={sliderRef}
-        className="flex gap-4 overflow-x-auto snap-x snap-mandatory scrollbar-hide pb-4 px-2 scroll-smooth"
-      >
-        {q.solutionMedia.map((url: string, index: number) => {
-          const isFilePDF = isPDF(url);
-          const optimizedUrl = isFilePDF 
-            ? url 
-            : url.replace('/upload/', '/upload/c_limit,w_1000,f_auto,q_auto/');
+                      <div className="hidden md:flex gap-2">
+                        <button onClick={() => scrollSlider('left')} className="w-8 h-8 rounded-full border border-slate-200 dark:border-slate-700 flex items-center justify-center hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors">←</button>
+                        <button onClick={() => scrollSlider('right')} className="w-8 h-8 rounded-full border border-slate-200 dark:border-slate-700 flex items-center justify-center hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors">→</button>
+                      </div>
+                    </div>
 
-          return (
-            <div 
-              key={index} 
-              className="flex-shrink-0 w-[100%] md:w-[100%] snap-center"
-            >
-              <div className="flex items-center justify-between mb-2 px-1">
-                <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Part {index + 1}</span>
-                <a href={url} target="_blank" rel="noreferrer" className="text-[10px] font-bold text-cyan-600 hover:underline">Full View ↗</a>
-              </div>
-              
-              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 overflow-hidden shadow-sm h-[500px] flex flex-col">
-                {isFilePDF ? (
-                  <iframe 
-                    src={`https://docs.google.com/viewer?url=${encodeURIComponent(url)}&embedded=true`}
-                    className="w-full h-full"
-                    title={`Solution PDF ${index}`}
-                  />
-                ) : (
-                  <div className="flex-1 bg-slate-50 dark:bg-slate-900/50 flex items-center justify-center overflow-hidden p-2">
-                    <img 
-                      src={optimizedUrl} 
-                      alt={`Step ${index + 1}`} 
-                      className="max-w-full max-h-full object-contain rounded-lg shadow-sm"
-                      loading="lazy"
-                    />
+                    <div className="relative">
+                      <div ref={sliderRef} className="flex gap-4 overflow-x-auto snap-x snap-mandatory scrollbar-hide pb-4 px-2 scroll-smooth">
+                        {q.solutionMedia.map((url: string, index: number) => {
+                          const isFilePDF = isPDF(url);
+                          const optimizedUrl = isFilePDF ? url : url.replace('/upload/', '/upload/c_limit,w_1000,f_auto,q_auto/');
+
+                          return (
+                            <div key={index} className="flex-shrink-0 w-[100%] md:w-[100%] snap-center">
+                              <div className="flex items-center justify-between mb-2 px-1">
+                                <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Part {index + 1}</span>
+                                <a href={url} target="_blank" rel="noreferrer" className="text-[10px] font-bold text-cyan-600 hover:underline">Full View ↗</a>
+                              </div>
+                              
+                              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 overflow-hidden shadow-sm h-[500px] flex flex-col">
+                                {isFilePDF ? (
+                                  <iframe src={`https://docs.google.com/viewer?url=${encodeURIComponent(url)}&embedded=true`} className="w-full h-full" title={`Solution PDF ${index}`} />
+                                ) : (
+                                  <div className="flex-1 bg-slate-50 dark:bg-slate-900/50 flex items-center justify-center overflow-hidden p-2">
+                                    <img src={optimizedUrl} alt={`Step ${index + 1}`} className="max-w-full max-h-full object-contain rounded-lg shadow-sm" loading="lazy" />
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
                   </div>
                 )}
-              </div>
-            </div>
-          );
-        })}
-      </div>
-    </div>
-  </div>
-)}
             </div>
         </div>
       </main>
