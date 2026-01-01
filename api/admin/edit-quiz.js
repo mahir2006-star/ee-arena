@@ -1,5 +1,5 @@
 const admin = require('firebase-admin');
-const allowCors = require('../../utils/cors'); // Adjust path to your cors helper
+const allowCors = require('../utils/cors'); // Adjust path to your cors helper
 
 // 🔒 SECURITY: List of Allowed Admins
 const ALLOWED_ADMINS = [
