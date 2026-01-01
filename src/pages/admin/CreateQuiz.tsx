@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { auth } from '../../firebase'; // Removed db import
-// Removed firestore imports
+import { auth } from '../../firebase'; 
 import { isAdmin } from '../../config';
 
 // --- CONFIGURATION ---
@@ -171,7 +170,7 @@ export default function CreateQuiz() {
     setQuestions(newQ);
   };
 
-  // --- PUBLISH (UPDATED TO USE API) ---
+  // --- PUBLISH (UPDATED WITH TIMEZONE FIX) ---
   const handlePublish = async (e: React.FormEvent) => {
     e.preventDefault();
     if(!meta.expiry || !meta.visibleAt) { alert("Please set Start (Visible) and Expiry dates."); return; }
@@ -179,6 +178,16 @@ export default function CreateQuiz() {
     setLoading(true);
 
     try {
+      // 🕒 FIX: Convert Local Browser Time to UTC ISO String
+      const visibleAtISO = new Date(meta.visibleAt).toISOString();
+      const expiryISO = new Date(meta.expiry).toISOString();
+
+      const metaPayload = {
+          ...meta,
+          visibleAt: visibleAtISO,
+          expiry: expiryISO
+      };
+
       // 🚀 CALL SECURE ADMIN API
       const response = await fetch('/api/admin/create-quiz', {
         method: 'POST',
@@ -186,7 +195,7 @@ export default function CreateQuiz() {
             'Content-Type': 'application/json'
         },
         body: JSON.stringify({
-            meta: meta,
+            meta: metaPayload, // Sending corrected dates
             questions: questions,
             userId: user?.uid 
         })
