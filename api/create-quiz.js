@@ -1,11 +1,7 @@
 const admin = require('firebase-admin');
 const allowCors = require('./utils/cors');
 
-// 🔒 SECURITY: List of allowed emails
-const ALLOWED_ADMINS = [
-    'mahirj23@iitk.ac.in', 
-    'imon@iitk.ac.in'
-];
+const ALLOWED_ADMINS = JSON.parse(process.env.ALLOWED_ADMINS || "[]");
 
 const handler = async (req, res) => {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method Not Allowed' });
