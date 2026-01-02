@@ -42,13 +42,18 @@ const handler = async (req, res) => {
     }
 
     const qSnap = await quizRef.collection('questions').get();
+    
+    // ⚠️ CRITICAL FIX: Sort questions by ID to match 'get-quiz' order
+    const sortedQuestions = qSnap.docs
+        .map(doc => ({ id: doc.id, ...doc.data() }))
+        .sort((a,b) => a.id.localeCompare(b.id));
+
     let serverScore = 0;
 
-    qSnap.docs.forEach((doc, index) => {
-        const qData = doc.data();
+    // Use sortedQuestions instead of qSnap.docs
+    sortedQuestions.forEach((qData, index) => {
         const userAns = answers[index];
         
-        // BUG FIX: Strict check for null/undefined
         if (userAns !== undefined && userAns !== null && userAns !== "") {
             
             if (qData.type === 'MCQ') {

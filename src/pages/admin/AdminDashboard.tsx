@@ -5,7 +5,6 @@ import { signOut } from 'firebase/auth';
 import { doc, getDoc } from 'firebase/firestore'; 
 import { useTheme } from '../../ThemeContext';
 import { isAdmin } from '../../config';
-// ✅ IMPORT THE NEW COMPONENT
 import LeaderboardOverlay from '../../LeaderBoardOverlay';
 import { 
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, 
@@ -43,8 +42,6 @@ export default function AdminDashboard() {
   const [quizQuestions, setQuizQuestions] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedSubmission, setSelectedSubmission] = useState<Submission | null>(null);
-
-  // ✅ ADD LEADERBOARD STATE
   const [showLeaderboard, setShowLeaderboard] = useState(false);
 
   useEffect(() => {
@@ -145,15 +142,17 @@ export default function AdminDashboard() {
       const subData = await subRes.json();
       const qData = await qRes.json();
       if (subRes.ok) {
-        const enriched = await Promise.all(subData.submissions.map(async (sub: any) => {
-           if (!sub.email && db) {
-                const userSnap = await getDoc(doc(db, "users", sub.userId));
-                if (userSnap.exists()) return { ...sub, email: userSnap.data().email };
-           }
-           return { ...sub, email: sub.email || "Unknown Email" };
-        }));
-        setSubmissions(enriched.sort((a: any, b: any) => b.score - a.score));
-      }
+      // 1. Map directly from the API response
+      // 2. Add a simple console log here to verify the data coming from the server
+      console.log("Submissions from API:", subData.submissions);
+      const enriched = subData.submissions.map((sub: any) => ({
+        ...sub,
+        // Ensure we use the email field from the API, with a fallback only if truly empty
+        email: sub.email || "Missing in DB" 
+      }));
+
+      setSubmissions(enriched.sort((a: any, b: any) => b.score - a.score));
+    }
       if (qRes.ok) setQuizQuestions(qData.questions);
     } catch (e) { console.error(e); }
     finally { setLoading(false); }
@@ -198,6 +197,29 @@ export default function AdminDashboard() {
     return dist.filter(d => d.count > 0);
   };
 
+  // ✅ HELPER: Calculate Points per Question
+  const calculatePoints = (question: any, answer: any) => {
+    const maxPoints = Number(question.points) || 1;
+    if (answer === undefined || answer === null || answer === "") return 0;
+
+    if (question.type === 'MCQ') {
+        return Number(answer) === Number(question.correctIndex) ? maxPoints : 0;
+    }
+    if (question.type === 'FIB') {
+        const safeUser = String(answer).trim().toLowerCase();
+        const safeCorrect = String(question.correctAnswer || "").trim().toLowerCase();
+        return safeUser === safeCorrect ? maxPoints : 0;
+    }
+    if (question.type === 'MATCH') {
+        if (!question.matchPairs) return 0;
+        const allCorrect = question.matchPairs.every((pair: any, i: number) => {
+            return String(answer[i]).trim() === String(pair.right).trim();
+        });
+        return allCorrect ? maxPoints : 0;
+    }
+    return 0;
+  };
+
   const renderUserAnswer = (question: any, answer: any) => {
       if (answer === undefined || answer === null) return <span className="text-slate-400 italic">No Answer</span>;
       if (question.type === 'MCQ') {
@@ -235,7 +257,6 @@ export default function AdminDashboard() {
         <div className="max-w-7xl mx-auto px-6 py-4 flex justify-between items-center">
             <h1 className="font-bold uppercase text-sm">Faculty Console</h1>
             <div className="flex gap-4">
-                {/* ✅ LEADERBOARD BUTTON */}
                 <button 
                   onClick={() => setShowLeaderboard(true)}
                   className="bg-amber-500 hover:bg-amber-600 text-white px-3 py-1 rounded text-[10px] font-bold shadow-lg transition-all"
@@ -337,19 +358,35 @@ export default function AdminDashboard() {
                     <p className="text-3xl font-black text-purple-600 mt-2">{selectedSubmission.score} Points</p>
                 </div>
                 <div className="overflow-y-auto flex-1 space-y-6 pr-2">
-                    {quizQuestions.map((q, idx) => (
-                        <div key={idx} className="bg-slate-50 dark:bg-slate-800/50 p-5 rounded-xl border border-gray-100 dark:border-slate-800">
-                            <span className="text-[10px] uppercase font-bold bg-slate-200 dark:bg-slate-700 px-2 py-1 rounded text-slate-500 mb-2 inline-block">Q{idx+1} • {q.type}</span>
-                            <p className="font-bold mb-4 text-sm">{q.text}</p>
-                            <div className="pl-4 border-l-2 border-slate-300 dark:border-slate-600">{renderUserAnswer(q, selectedSubmission.answers[idx])}</div>
-                        </div>
-                    ))}
+                    {quizQuestions.map((q, idx) => {
+                        // ⚡ Calculate score for this specific question
+                        const answer = selectedSubmission.answers[idx];
+                        const pointsEarned = calculatePoints(q, answer);
+                        const maxPoints = Number(q.points) || 1;
+                        
+                        return (
+                            <div key={idx} className="bg-slate-50 dark:bg-slate-800/50 p-5 rounded-xl border border-gray-100 dark:border-slate-800">
+                                <div className="flex justify-between items-start mb-2">
+                                    <span className="text-[10px] uppercase font-bold bg-slate-200 dark:bg-slate-700 px-2 py-1 rounded text-slate-500 inline-block">Q{idx+1} • {q.type}</span>
+                                    {/* ✅ POINTS BADGE */}
+                                    <span className={`text-xs font-bold px-2 py-1 rounded border ${
+                                        pointsEarned === maxPoints 
+                                            ? "bg-green-100 text-green-700 border-green-200 dark:bg-green-900/30 dark:text-green-400 dark:border-green-800" 
+                                            : "bg-red-100 text-red-700 border-red-200 dark:bg-red-900/30 dark:text-red-400 dark:border-red-800"
+                                    }`}>
+                                        {pointsEarned} / {maxPoints} Pts
+                                    </span>
+                                </div>
+                                <p className="font-bold mb-4 text-sm">{q.text}</p>
+                                <div className="pl-4 border-l-2 border-slate-300 dark:border-slate-600">{renderUserAnswer(q, answer)}</div>
+                            </div>
+                        );
+                    })}
                 </div>
              </div>
          </div>
       )}
 
-      {/* ✅ ADD THE OVERLAY TO THE BOTTOM */}
       <LeaderboardOverlay 
         isOpen={showLeaderboard} 
         onClose={() => setShowLeaderboard(false)} 

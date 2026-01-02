@@ -18,13 +18,18 @@ const handler = async (req, res) => {
     const db = admin.firestore();
     const { userId, quizId } = req.body;
 
+    // 1. Security Check
     const userRecord = await admin.auth().getUser(userId);
     if (!ALLOWED_ADMINS.includes(userRecord.email)) return res.status(403).json({ error: 'Unauthorized' });
 
+    // 2. Fetch Quiz Meta
     const quizDoc = await db.collection('quizzes').doc(quizId).get();
+    if (!quizDoc.exists) return res.status(404).json({ error: "Quiz not found" });
+
+    // 3. Fetch Questions
     const qSnap = await db.collection('quizzes').doc(quizId).collection('questions').get();
     
-    // Sort questions by ID to ensure consistent order
+    // Sort questions by ID (acceptable for now, keeps order stable between reloads)
     const questions = qSnap.docs
         .map(doc => ({ id: doc.id, ...doc.data() }))
         .sort((a,b) => a.id.localeCompare(b.id));
@@ -35,4 +40,4 @@ const handler = async (req, res) => {
     return res.status(500).json({ error: error.message });
   }
 };
-module.exports=allowCors(handler);
+module.exports = allowCors(handler);

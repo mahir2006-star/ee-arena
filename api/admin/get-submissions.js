@@ -7,7 +7,7 @@ const handler = async (req, res) => {
 
   try {
     if (!admin.apps.length) {
-       admin.initializeApp({
+      admin.initializeApp({
         credential: admin.credential.cert({
           projectId: process.env.FIREBASE_PROJECT_ID,
           clientEmail: process.env.FIREBASE_CLIENT_EMAIL,
@@ -18,45 +18,29 @@ const handler = async (req, res) => {
     const db = admin.firestore();
     const { userId, quizId } = req.body;
 
+    // 1. Security Check
     const adminRecord = await admin.auth().getUser(userId);
-    if (!ALLOWED_ADMINS.includes(adminRecord.email)) return res.status(403).json({ error: 'Unauthorized' });
-
-    // 1. Fetch Submissions
-    const snap = await db.collection('submissions').where('quizId', '==', quizId).get();
-    
-    // 2. Optimization: Collect all User IDs first
-    const userIds = [...new Set(snap.docs.map(d => d.data().userId))];
-    const userMap = {};
-
-    // 3. Bulk Fetch Users (Only if there are submissions)
-    if (userIds.length > 0) {
-        // Firebase limits getUsers to 100 per call, simple chunking logic:
-        const chunks = [];
-        for (let i = 0; i < userIds.length; i += 100) {
-            chunks.push(userIds.slice(i, i + 100));
-        }
-
-        for (const chunk of chunks) {
-             const userRecords = await admin.auth().getUsers(chunk.map(uid => ({ uid })));
-             userRecords.users.forEach(u => {
-                 userMap[u.uid] = { 
-                     email: u.email, 
-                     name: u.displayName || u.email.split('@')[0] 
-                 };
-             });
-        }
+    if (!ALLOWED_ADMINS.includes(adminRecord.email)) {
+      return res.status(403).json({ error: 'Unauthorized' });
     }
 
-    // 4. Map Data
+    // 2. Fetch Submissions
+    const snap = await db.collection('submissions')
+      .where('quizId', '==', quizId)
+      .get();
+
+    // 3. Map Data directly from the document
     const submissions = snap.docs.map(doc => {
-        const data = doc.data();
-        const profile = userMap[data.userId] || { email: "Unknown", name: "Student" };
-        return {
-            id: doc.id,
-            ...data,
-            email: profile.email,
-            name: profile.name 
-        };
+      const data = doc.data();
+      
+      return {
+        id: doc.id,
+        ...data,
+        // ✅ Use the email already attached to the document
+        // We use "No Email Found" only if the field is literally missing in Firestore
+        email: data.email || "No Email Found",
+        name: data.name || (data.email ? data.email.split('@')[0] : "Student")
+      };
     });
 
     return res.status(200).json({ submissions });
@@ -66,4 +50,5 @@ const handler = async (req, res) => {
     return res.status(500).json({ error: error.message });
   }
 };
-module.exports=allowCors(handler);
+
+module.exports = allowCors(handler);

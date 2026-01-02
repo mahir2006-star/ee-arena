@@ -66,10 +66,15 @@ const handler = async (req, res) => {
 
     const qSnap = await db.collection('quizzes').doc(quizId).collection('questions').get();
     
-    const questions = qSnap.docs.map(doc => {
-      const d = doc.data();
+    // ⚠️ CRITICAL FIX: Sort questions by ID so they match the Admin Editor order
+    // If you don't do this, grading by index will break!
+    const rawQuestions = qSnap.docs
+        .map(doc => ({ id: doc.id, ...doc.data() }))
+        .sort((a,b) => a.id.localeCompare(b.id));
+
+    const questions = rawQuestions.map(d => {
       const q = {
-        id: doc.id,
+        id: d.id,
         text: d.text,
         type: d.type,
         options: d.options || [],

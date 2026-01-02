@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useTheme } from '../ThemeContext';
 import { auth } from '../firebase'; 
@@ -30,7 +30,7 @@ export default function QuizPage() {
   const [checkingAuth, setCheckingAuth] = useState(true);
 
   // Slider Ref
-  const sliderRef = React.useRef<HTMLDivElement>(null);
+  const sliderRef = useRef<HTMLDivElement>(null);
 
   const scrollSlider = (direction: 'left' | 'right') => {
     if (sliderRef.current) {
@@ -53,7 +53,7 @@ export default function QuizPage() {
       return () => unsubscribe();
     }, [navigate]);
 
-  // 2. INIT & DATA FETCHING (WITH SHUFFLE)
+  // 2. INIT & DATA FETCHING
   useEffect(() => {
     const init = async () => {
       if (!quizId || !auth.currentUser) return;
@@ -78,27 +78,10 @@ export default function QuizPage() {
         const elapsed = Date.now() - start;
         if (elapsed < 500) await new Promise(r => setTimeout(r, 500 - elapsed));
         
-        // 🔀 SHUFFLE LOGIC: Randomize Right Column for Match Questions
-        const processedQuestions = data.questions.map((q: any) => {
-            if (q.type === 'MATCH' && q.matchPairs) {
-                // Extract right-side values
-                const rights = q.matchPairs.map((p: any) => p.right);
-                
-                // Fisher-Yates Shuffle
-                for (let i = rights.length - 1; i > 0; i--) {
-                    const j = Math.floor(Math.random() * (i + 1));
-                    [rights[i], rights[j]] = [rights[j], rights[i]];
-                }
-                
-                // Attach shuffled array to question object
-                return { ...q, shuffledRights: rights };
-            }
-            return q;
-        });
-
+        setQuestions(data.questions);
         setMode(data.mode as QuizMode);
-        setQuestions(processedQuestions); // <--- Use processed questions
         setTimeLeft(data.timeLeft);
+        
         if (data.savedAnswers) setAnswers(data.savedAnswers);
         
         setScore(data.score);
@@ -115,7 +98,29 @@ export default function QuizPage() {
     init();
   }, [quizId, navigate]);
 
-  // 3. LOCAL TIMER
+  // 3. RESTORE FROM LOCAL STORAGE
+  useEffect(() => {
+    if (!loading && mode === 'TAKE') {
+      const localBackup = localStorage.getItem(`quiz_backup_${quizId}`);
+      if (localBackup) {
+        try {
+          const parsed = JSON.parse(localBackup);
+          setAnswers(prev => ({ ...prev, ...parsed }));
+        } catch (e) {
+          console.error("Failed to restore backup", e);
+        }
+      }
+    }
+  }, [loading, mode, quizId]);
+
+  // 4. AUTO-SAVE TO LOCAL STORAGE
+  useEffect(() => {
+    if (mode === 'TAKE' && Object.keys(answers).length > 0) {
+      localStorage.setItem(`quiz_backup_${quizId}`, JSON.stringify(answers));
+    }
+  }, [answers, mode, quizId]);
+
+  // 5. LOCAL TIMER
   useEffect(() => {
     if (loading || mode !== 'TAKE' || timeLeft <= 0) return;
     const timer = setInterval(() => {
@@ -131,7 +136,7 @@ export default function QuizPage() {
     return () => clearInterval(timer);
   }, [loading, mode, timeLeft]);
 
-  // 4. SUBMIT
+  // 6. SUBMIT
   const handleSubmit = async (auto = false) => {
     if (mode !== 'TAKE') return;
     setLoading(true);
@@ -151,6 +156,7 @@ export default function QuizPage() {
         const result = await res.json();
         
         if (res.ok) {
+            localStorage.removeItem(`quiz_backup_${quizId}`);
             alert(auto ? "Time Expired. Mission Data Saved." : "Mission Data Encrypted and Saved. Results will be declassified after the deadline.");
             navigate('/student');
         } else {
@@ -176,6 +182,48 @@ export default function QuizPage() {
   };
 
   const q = questions[currentQ];
+
+  // ✅ HELPER: Get Badge Info
+  const getPointsBadge = () => {
+    const maxPoints = Number(q.points) || 1;
+
+    // 1. LIVE MODE: Just show potential points
+    if (mode === 'TAKE' || mode === 'REVIEW_RESTRICTED') {
+        return {
+            text: `${maxPoints} Points`,
+            className: "bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-800"
+        };
+    }
+
+    // 2. EXPIRED MODE: Calculate Obtained Score
+    let earned = 0;
+    const userAns = answers[currentQ];
+
+    if (userAns !== undefined && userAns !== null && userAns !== "") {
+        if (q.type === 'MCQ') {
+            if (Number(userAns) === Number(q.correctIndex)) earned = maxPoints;
+        } else if (q.type === 'FIB') {
+            const safeUser = String(userAns).trim().toLowerCase();
+            const safeCorrect = String(q.correctAnswer || "").trim().toLowerCase();
+            if (safeUser === safeCorrect) earned = maxPoints;
+        } else if (q.type === 'MATCH' && q.matchPairs) {
+            let allCorrect = true;
+            q.matchPairs.forEach((pair: any, idx: number) => {
+                const userVal = (userAns as Record<string, string>)[idx];
+                if (String(userVal).trim() !== String(pair.right).trim()) allCorrect = false;
+            });
+            if (allCorrect) earned = maxPoints;
+        }
+    }
+
+    const isCorrect = earned === maxPoints;
+    return {
+        text: `${earned} / ${maxPoints} Points`,
+        className: isCorrect 
+            ? "bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-400 border-green-200 dark:border-green-800"
+            : "bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-400 border-red-200 dark:border-red-800"
+    };
+  };
   
   // SKELETON LOADER UI
   if (loading) return (
@@ -216,6 +264,7 @@ export default function QuizPage() {
   const isPDF = (url: string) => url?.toLowerCase().includes('.pdf');
   const hasMedia = q?.media && q.media.length > 0;
   const currentMediaUrl = hasMedia ? q.media[mediaIndex] : null;
+  const pointBadge = getPointsBadge(); // Get dynamic badge data
 
   return (
     <div className="min-h-screen bg-gray-50 dark:bg-slate-900 transition-colors duration-500 font-sans flex flex-col">
@@ -237,7 +286,6 @@ export default function QuizPage() {
         </div>
         
         <div className="flex items-center gap-6">
-          
           {/* Score Logic */}
           {mode === 'REVIEW_FULL' && (
              <div className="flex flex-col items-end">
@@ -247,7 +295,6 @@ export default function QuizPage() {
                 </span>
              </div>
           )}
-
           {mode === 'REVIEW_RESTRICTED' && (
              <div className="flex flex-col items-end">
                 <span className="text-[10px] uppercase font-bold text-slate-400">Score</span>
@@ -256,13 +303,11 @@ export default function QuizPage() {
                 </span>
              </div>
           )}
-
           {mode === 'TAKE' && (
              <div className={`font-mono text-xl font-bold w-16 text-right ${timeLeft < 60 ? 'text-red-500 animate-pulse' : 'text-slate-800 dark:text-white'}`}>
                 {formatTime(timeLeft)}
              </div>
           )}
-          
           <button onClick={toggleTheme} className="text-xl">{theme === 'dark' ? '☀️' : '🌙'}</button>
         </div>
       </header>
@@ -302,6 +347,13 @@ export default function QuizPage() {
                         )}
                     </div>
                 )}
+
+                {/* ✅ DYNAMIC POINTS BADGE */}
+                <div className="mb-2">
+                    <span className={`inline-block px-2 py-1 rounded text-xs font-bold border ${pointBadge.className}`}>
+                        {pointBadge.text}
+                    </span>
+                </div>
 
                 <h2 className="text-xl md:text-2xl font-bold text-slate-900 dark:text-white leading-relaxed mb-8">
                     <span className="text-cyan-500 mr-2">Q{currentQ + 1}.</span> {q.text}
@@ -387,14 +439,15 @@ export default function QuizPage() {
                                 })}
                             </div>
 
-                            {/* RIGHT COLUMN (SHUFFLED) */}
+                            {/* RIGHT COLUMN (Uses API data directly now) */}
                             <div className="flex flex-col gap-3">
                                 <h4 className="text-xs font-bold text-slate-400 uppercase text-center tracking-widest mb-2">Column B</h4>
-                                {q.shuffledRights?.map((rightVal: string, idx: number) => {
+                                {q.matchPairs?.map((pair: any, idx: number) => {
+                                    // The backend has already scrambled 'pair.right' for TAKE mode
+                                    const rightVal = pair.right;
+                                    
                                     const currentMatches = (answers[currentQ] as Record<string, string>) || {};
-                                    // Check if this right-side value is already used in any pair
                                     const isUsed = Object.values(currentMatches).includes(rightVal);
-                                    // Check if this specific item is the one linked to the currently selected Left item
                                     const isLinkedToSelection = selectedLeft !== null && currentMatches[selectedLeft] === rightVal;
 
                                     return (

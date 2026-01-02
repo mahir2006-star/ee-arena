@@ -48,9 +48,12 @@ export default function EditQuiz() {
         return;
     }
 
+    if (!quizId) {
+        navigate('/admin');
+        return;
+    }
+
     const loadData = async () => {
-       if (!quizId) return;
-       
        try {
           // 🚀 CALL SECURE API
           const res = await fetch('/api/admin/get-quiz-details', {
@@ -66,12 +69,11 @@ export default function EditQuiz() {
 
           const data = await res.json();
 
-          // Helper: Convert Firestore Timestamp (or string) to Input Format (YYYY-MM-DDTHH:mm)
+          // Helper: Convert Firestore Timestamp
           const formatTime = (ts: any) => {
              if (!ts) return '';
-             if (typeof ts === 'string') return ts.substring(0, 16); // Already ISO
+             if (typeof ts === 'string') return ts.substring(0, 16); 
              
-             // Handle Firestore Timestamp { _seconds, _nanoseconds }
              const seconds = ts._seconds || ts.seconds;
              if (seconds) {
                  const date = new Date(seconds * 1000);
@@ -89,7 +91,7 @@ export default function EditQuiz() {
              expiry: formatTime(data.meta.expiryDate)
           });
 
-          // Ensure questions have all fields (defensive)
+          // Ensure questions have all fields
           const loadedQuestions = data.questions.map((q: any) => ({
              ...q,
              options: q.options || ['', '', '', ''],
@@ -195,7 +197,7 @@ export default function EditQuiz() {
     setQuestions(newQ);
   };
 
-  // --- SAVE & REGRADE (UPDATED WITH TIMEZONE FIX) ---
+  // --- SAVE & REGRADE ---
   const handleSave = async (shouldRegrade: boolean) => {
     if (!quizId) return;
     if(!meta.expiry || !meta.visibleAt) { alert("Please ensure dates are valid."); return; }
@@ -203,8 +205,6 @@ export default function EditQuiz() {
     setProcessing(true);
 
     try {
-      // 🕒 FIX: Convert Local Browser Time to UTC ISO String
-      // This ensures the backend receives the correct absolute time
       const visibleAtISO = new Date(meta.visibleAt).toISOString();
       const expiryISO = new Date(meta.expiry).toISOString();
 
@@ -214,14 +214,13 @@ export default function EditQuiz() {
           expiry: expiryISO
       };
 
-      // 🚀 CALL SECURE ADMIN API
       const res = await fetch('/api/admin/edit-quiz', {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
           body: JSON.stringify({
               userId: user?.uid,
               quizId,
-              meta: metaPayload, // <--- Using the fixed payload
+              meta: metaPayload,
               questions,
               shouldRegrade
           })
@@ -244,7 +243,32 @@ export default function EditQuiz() {
     }
   };
 
-  if (loading) return <div className="p-10 text-center dark:text-white">Loading Quiz Data...</div>;
+  // ✅ SKELETON LOADER (Replaces blank screen)
+  if (loading) return (
+    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 p-6 font-sans">
+        <div className="max-w-4xl mx-auto space-y-8">
+            <div className="flex justify-between">
+                <div className="h-8 w-48 bg-slate-200 dark:bg-slate-800 rounded-lg animate-pulse"></div>
+                <div className="h-8 w-24 bg-slate-200 dark:bg-slate-800 rounded-lg animate-pulse"></div>
+            </div>
+            {/* Meta Form Skeleton */}
+            <div className="bg-white dark:bg-slate-900 p-6 rounded-2xl border border-gray-200 dark:border-slate-800 shadow-sm h-64 animate-pulse">
+                <div className="grid grid-cols-2 gap-6 h-full">
+                    <div className="bg-slate-100 dark:bg-slate-800 rounded-lg h-12"></div>
+                    <div className="bg-slate-100 dark:bg-slate-800 rounded-lg h-12"></div>
+                    <div className="bg-slate-100 dark:bg-slate-800 rounded-lg h-12"></div>
+                    <div className="bg-slate-100 dark:bg-slate-800 rounded-lg h-12"></div>
+                </div>
+            </div>
+            {/* Question Cards Skeleton */}
+            <div className="space-y-6">
+                {[1, 2, 3].map(i => (
+                    <div key={i} className="bg-white dark:bg-slate-900 h-48 rounded-2xl border border-gray-200 dark:border-slate-800 animate-pulse"></div>
+                ))}
+            </div>
+        </div>
+    </div>
+  );
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white p-6 font-sans">
@@ -289,8 +313,6 @@ export default function EditQuiz() {
           {questions.map((q, qIdx) => (
             <div key={q.id} className="bg-white dark:bg-slate-900 p-6 rounded-2xl border border-gray-200 dark:border-slate-800 shadow-lg relative group">
               
-              {/* No Delete Button Here (Safe Mode) */}
-              
               <div className="flex items-center justify-between mb-4">
                 <div className="flex items-center gap-3">
                   <span className="bg-slate-100 dark:bg-slate-800 px-3 py-1 rounded-lg text-xs font-bold font-mono">Q{qIdx + 1}</span>
@@ -314,9 +336,9 @@ export default function EditQuiz() {
 
               {/* MEDIA UPLOADS GRID */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
-                 
-                 {/* Question Images */}
-                 <div className="p-3 bg-slate-50 dark:bg-slate-800/50 border border-dashed border-slate-300 dark:border-slate-700 rounded-xl">
+                  
+                  {/* Question Images */}
+                  <div className="p-3 bg-slate-50 dark:bg-slate-800/50 border border-dashed border-slate-300 dark:border-slate-700 rounded-xl">
                     <label className="text-[10px] uppercase font-bold text-slate-400 mb-2 block">Question Media</label>
                     <input type="file" multiple accept="image/*,application/pdf" className="text-xs w-full text-slate-500 mb-2" onChange={(e) => handleUpload(e.target.files, 'q_image', qIdx)} disabled={uploading} />
                     <div className="flex flex-wrap gap-2 mt-2">
@@ -383,8 +405,6 @@ export default function EditQuiz() {
 
             </div>
           ))}
-
-          {/* NO ADD BUTTON HERE (Safe Mode) */}
         </div>
 
         {/* FOOTER ACTIONS */}
