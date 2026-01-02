@@ -170,15 +170,19 @@ export default function CreateQuiz() {
     setQuestions(newQ);
   };
 
-  // --- PUBLISH (UPDATED WITH TIMEZONE FIX) ---
+  // --- PUBLISH (UPDATED WITH TOKEN & TIMEZONE) ---
   const handlePublish = async (e: React.FormEvent) => {
     e.preventDefault();
     if(!meta.expiry || !meta.visibleAt) { alert("Please set Start (Visible) and Expiry dates."); return; }
-    
+    if(!user) { alert("You must be logged in."); return; }
+
     setLoading(true);
 
     try {
-      // 🕒 FIX: Convert Local Browser Time to UTC ISO String
+      // 🔒 SECURITY FIX: Get User Token
+      const token = await user.getIdToken();
+
+      // 🕒 TIMEZONE FIX: Convert Local Browser Time to UTC ISO String
       const visibleAtISO = new Date(meta.visibleAt).toISOString();
       const expiryISO = new Date(meta.expiry).toISOString();
 
@@ -192,12 +196,13 @@ export default function CreateQuiz() {
       const response = await fetch('/api/admin/create-quiz', {
         method: 'POST',
         headers: {
-            'Content-Type': 'application/json'
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${token}` // <--- ATTACH TOKEN
         },
         body: JSON.stringify({
-            meta: metaPayload, // Sending corrected dates
+            meta: metaPayload,
             questions: questions,
-            userId: user?.uid 
+            userId: user.uid 
         })
       });
 

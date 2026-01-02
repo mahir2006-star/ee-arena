@@ -1,28 +1,47 @@
 const admin = require('firebase-admin');
-// 1. Import the CORS helper (Adjust path if your folders are different)
 const allowCors = require('../utils/cors'); 
 
 const ALLOWED_ADMINS = JSON.parse(process.env.ALLOWED_ADMINS || "[]");
 
-// 2. Define your main logic as a function (do not export it yet)
+// --- OPTIMIZATION 1: Global Initialization (Runs once, not every request) ---
+if (!admin.apps.length) {
+  admin.initializeApp({
+    credential: admin.credential.cert({
+      projectId: process.env.FIREBASE_PROJECT_ID,
+      clientEmail: process.env.FIREBASE_CLIENT_EMAIL,
+      privateKey: process.env.FIREBASE_PRIVATE_KEY.replace(/\\n/g, '\n'),
+    }),
+  });
+}
+
+// Initialize services globally
+const db = admin.firestore();
+const auth = admin.auth();
+
 const handler = async (req, res) => {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method Not Allowed' });
 
   try {
-    if (!admin.apps.length) {
-      admin.initializeApp({
-        credential: admin.credential.cert({
-          projectId: process.env.FIREBASE_PROJECT_ID,
-          clientEmail: process.env.FIREBASE_CLIENT_EMAIL,
-          privateKey: process.env.FIREBASE_PRIVATE_KEY.replace(/\\n/g, '\n'),
-        }),
-      });
+    // --- OPTIMIZATION 2: Verify Token (Fast & Secure) ---
+    // Instead of trusting body.userId, we verify the header token
+    const authHeader = req.headers.authorization;
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      return res.status(401).json({ error: 'Missing or invalid authorization token' });
     }
-    const db = admin.firestore();
-    const { meta, questions, userId } = req.body;
 
-    const userRecord = await admin.auth().getUser(userId);
-    if (!ALLOWED_ADMINS.includes(userRecord.email)) return res.status(403).json({ error: 'Unauthorized' });
+    const token = authHeader.split('Bearer ')[1];
+    
+    // This is much faster than getUser() because it verifies the signature locally
+    const decodedToken = await auth.verifyIdToken(token);
+    const { uid, email } = decodedToken;
+
+    if (!ALLOWED_ADMINS.includes(email)) {
+        return res.status(403).json({ error: 'Unauthorized' });
+    }
+
+    // Main Logic
+    // REMOVED: userId from req.body (we use 'uid' from the secure token now)
+    const { meta, questions } = req.body;
 
     const visibleAtTimestamp = admin.firestore.Timestamp.fromDate(new Date(meta.visibleAt));
     const expiryTimestamp = admin.firestore.Timestamp.fromDate(new Date(meta.expiry));
@@ -39,7 +58,7 @@ const handler = async (req, res) => {
       questionsCount: questions.length,
       totalPoints: questions.reduce((sum, q) => sum + (Number(q.points) || 0), 0),
       status: "LIVE",
-      createdBy: userId,
+      createdBy: uid, // Uses the verified UID
       createdAt: admin.firestore.FieldValue.serverTimestamp(),
       processed: false
     });
@@ -64,9 +83,12 @@ const handler = async (req, res) => {
     return res.status(200).json({ success: true, quizId: quizRef.id });
 
   } catch (error) {
+    // Handle expired tokens explicitly for better debugging
+    if (error.code === 'auth/id-token-expired') {
+        return res.status(401).json({ error: 'Token expired' });
+    }
     return res.status(500).json({ error: error.message });
   }
 };
 
-// 3. Export the wrapped function
 module.exports = allowCors(handler);

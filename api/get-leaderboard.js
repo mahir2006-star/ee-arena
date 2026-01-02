@@ -1,14 +1,27 @@
 const admin = require('firebase-admin');
 const allowCors = require('./utils/cors'); // Adjust path if needed
 
+// --- 1. GLOBAL INITIALIZATION (Performance Fix) ---
+// This ensures we only connect to Firebase ONCE, not every time the button is clicked.
+if (!admin.apps.length) {
+    admin.initializeApp({
+        credential: admin.credential.cert({
+            projectId: process.env.FIREBASE_PROJECT_ID,
+            clientEmail: process.env.FIREBASE_CLIENT_EMAIL,
+            privateKey: process.env.FIREBASE_PRIVATE_KEY.replace(/\\n/g, '\n'),
+        }),
+    });
+}
+const db = admin.firestore();
+
 // --- HELPER: SAFE BATCH MANAGER ---
-// This class handles the 500-limit automatically
+// (Logic is 100% Same as your original code)
 class BatchManager {
     constructor(db) {
         this.db = db;
         this.batch = db.batch();
         this.counter = 0;
-        this.LIMIT = 400; // Safe limit (below 500)
+        this.LIMIT = 400; 
     }
 
     async add(operation) {
@@ -22,126 +35,128 @@ class BatchManager {
     async commit() {
         if (this.counter > 0) {
             await this.batch.commit();
-            this.batch = this.db.batch(); // Start new batch
+            this.batch = this.db.batch(); 
             this.counter = 0;
         }
     }
 }
 
 // --- OPTIMIZED SYNC LOGIC ---
-async function syncLeaderboard(db) {
-    const now = admin.firestore.Timestamp.now();
+// (Logic is 100% Same as your original code)
+async function syncLeaderboard(dbInstance) {
+    try {
+        const now = admin.firestore.Timestamp.now();
 
-    // 1. Get Quizzes that expired but aren't processed
-    const staleQuizzes = await db.collection('quizzes')
-        .where('processed', '==', false)
-        .where('expiryDate', '<=', now)
-        .orderBy('expiryDate', 'asc')
-        .get();
+        // 1. Get Quizzes that expired but aren't processed
+        const staleQuizzes = await dbInstance.collection('quizzes')
+            .where('processed', '==', false)
+            .where('expiryDate', '<=', now)
+            .orderBy('expiryDate', 'asc')
+            .get();
 
-    if (staleQuizzes.empty) return;
+        if (staleQuizzes.empty) return;
 
-    // 2. Fetch ALL users once (Much faster than 210 separate reads)
-    // This allows us to calculate streaks in memory without DB hits
-    const allUsersSnap = await db.collection('users').get();
-    const userMap = new Map();
-    allUsersSnap.docs.forEach(doc => {
-        userMap.set(doc.id, { ref: doc.ref, data: doc.data() });
-    });
+        console.log("Starting background sync...");
 
-    const batchMgr = new BatchManager(db);
+        // 2. Fetch ALL users once 
+        const allUsersSnap = await dbInstance.collection('users').get();
+        const userMap = new Map();
+        allUsersSnap.docs.forEach(doc => {
+            userMap.set(doc.id, { ref: doc.ref, data: doc.data() });
+        });
 
-    for (const quizDoc of staleQuizzes.docs) {
-        const quizId = quizDoc.id;
-        console.log(`Processing Quiz: ${quizId}`);
+        const batchMgr = new BatchManager(dbInstance);
 
-        // Fetch Submissions
-        const subsSnap = await db.collection('submissions').where('quizId', '==', quizId).get();
-        const submittedUserIds = new Set();
-
-        // A. Process Submitters (XP + Streak Up)
-        for (const subDoc of subsSnap.docs) {
-            const { userId, score, email } = subDoc.data();
-            submittedUserIds.add(userId);
-
-            const userEntry = userMap.get(userId);
+        for (const quizDoc of staleQuizzes.docs) {
+            const quizId = quizDoc.id;
             
-            // Calculate Streaks in Memory
-            const current = userEntry ? (userEntry.data.currentStreak || 0) : 0;
-            const best = userEntry ? (userEntry.data.maxStreak || 0) : 0;
-            const nextStreak = current + 1;
-            const nextMax = Math.max(best, nextStreak);
+            const subsSnap = await dbInstance.collection('submissions').where('quizId', '==', quizId).get();
+            const submittedUserIds = new Set();
 
-            // Update Map (so next quiz in loop sees updated streak)
-            if (userEntry) {
-                userEntry.data.currentStreak = nextStreak;
-                userEntry.data.maxStreak = nextMax;
-                userEntry.data.totalXP = (userEntry.data.totalXP || 0) + (score || 0);
-            }
+            // A. Process Submitters
+            for (const subDoc of subsSnap.docs) {
+                const { userId, score, email } = subDoc.data();
+                submittedUserIds.add(userId);
 
-            // Add to Batch
-            const userRef = userEntry ? userEntry.ref : db.collection('users').doc(userId);
-            
-            await batchMgr.add((batch) => {
-                batch.set(userRef, {
-                    userId,
-                    email: email || "Student",
-                    totalXP: admin.firestore.FieldValue.increment(score || 0),
-                    currentStreak: nextStreak,
-                    maxStreak: nextMax,
-                    lastUpdated: now
-                }, { merge: true });
-            });
-
-            await batchMgr.add((batch) => {
-                batch.update(subDoc.ref, { processed: true });
-            });
-        }
-
-        // B. Process Missers (Streak Reset)
-        // We loop through our local map instead of querying DB again
-        for (const [uId, uEntry] of userMap.entries()) {
-            if (!submittedUserIds.has(uId) && uEntry.data.currentStreak > 0) {
+                const userEntry = userMap.get(userId);
                 
-                // Update Memory
-                uEntry.data.currentStreak = 0;
+                const current = userEntry ? (userEntry.data.currentStreak || 0) : 0;
+                const best = userEntry ? (userEntry.data.maxStreak || 0) : 0;
+                const nextStreak = current + 1;
+                const nextMax = Math.max(best, nextStreak);
 
-                // Add to Batch
+                if (userEntry) {
+                    userEntry.data.currentStreak = nextStreak;
+                    userEntry.data.maxStreak = nextMax;
+                    userEntry.data.totalXP = (userEntry.data.totalXP || 0) + (score || 0);
+                }
+
+                const userRef = userEntry ? userEntry.ref : dbInstance.collection('users').doc(userId);
+                
                 await batchMgr.add((batch) => {
-                    batch.update(uEntry.ref, { currentStreak: 0 });
+                    batch.set(userRef, {
+                        userId,
+                        email: email || "Student",
+                        totalXP: admin.firestore.FieldValue.increment(score || 0),
+                        currentStreak: nextStreak,
+                        maxStreak: nextMax,
+                        lastUpdated: now
+                    }, { merge: true });
+                });
+
+                await batchMgr.add((batch) => {
+                    batch.update(subDoc.ref, { processed: true });
                 });
             }
+
+            // B. Process Missers
+            for (const [uId, uEntry] of userMap.entries()) {
+                if (!submittedUserIds.has(uId) && uEntry.data.currentStreak > 0) {
+                    uEntry.data.currentStreak = 0;
+                    await batchMgr.add((batch) => {
+                        batch.update(uEntry.ref, { currentStreak: 0 });
+                    });
+                }
+            }
+
+            // C. Mark Quiz Processed
+            await batchMgr.add((batch) => {
+                batch.update(quizDoc.ref, { processed: true, status: 'EXPIRED' });
+            });
         }
 
-        // C. Mark Quiz Processed
-        await batchMgr.add((batch) => {
-            batch.update(quizDoc.ref, { processed: true, status: 'EXPIRED' });
-        });
+        await batchMgr.commit();
+        console.log("Background sync complete.");
+    } catch (error) {
+        console.error("Background Sync Error:", error);
     }
-
-    // Final Commit of whatever is left
-    await batchMgr.commit();
 }
 
+// --- MAIN HANDLER ---
 const handler = async (req, res) => {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method Not Allowed' });
 
   try {
-    if (!admin.apps.length) {
-      admin.initializeApp({
-        credential: admin.credential.cert({
-          projectId: process.env.FIREBASE_PROJECT_ID,
-          clientEmail: process.env.FIREBASE_CLIENT_EMAIL,
-          privateKey: process.env.FIREBASE_PRIVATE_KEY.replace(/\\n/g, '\n'),
-        }),
-      });
+    // --- 1. TOKEN VERIFICATION (Security) ---
+    const authHeader = req.headers.authorization;
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+        return res.status(401).json({ error: 'Unauthorized: Missing token' });
     }
-    const db = admin.firestore();
-    
-    // 1. Run the Optimized Maintenance
-    await syncLeaderboard(db);
 
-    // 2. Fetch Top 50 for Display
+    const token = authHeader.split('Bearer ')[1];
+    try {
+        await admin.auth().verifyIdToken(token);
+    } catch (authError) {
+        console.error("Auth Error:", authError);
+        return res.status(403).json({ error: 'Unauthorized: Invalid token' });
+    }
+
+    // --- 2. MAINTENANCE (Speed) ---
+    // We execute this function but DO NOT wait for it to finish.
+    // This allows the code to immediately jump to step 3.
+    syncLeaderboard(db);
+
+    // --- 3. FETCH LEADERBOARD (Response) ---
     const leaderboardSnap = await db.collection('users')
       .orderBy('totalXP', 'desc')
       .orderBy('maxStreak', 'desc')

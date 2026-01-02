@@ -1,31 +1,52 @@
 import React, { useEffect, useState } from 'react';
+import { auth } from './firebase'; // Adjust path if needed (e.g., '../firebase')
 
 export default function LeaderboardOverlay({ isOpen, onClose }: { isOpen: boolean, onClose: () => void }) {
   const [data, setData] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null); // Added error state
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (isOpen) {
       setLoading(true);
       setError(null);
       
-      fetch('/api/get-leaderboard', { method: 'POST' })
-        .then(async res => {
-          const result = await res.json();
-          if (!res.ok) throw new Error(result.error || "Failed to fetch leaderboard");
-          return result;
-        })
-        .then(res => { 
-          // ✅ Optional chaining and fallback to empty array
-          setData(res.leaderboard || []); 
-          setLoading(false); 
-        })
-        .catch(err => {
-          console.error("Leaderboard UI Error:", err);
-          setError(err.message);
-          setLoading(false);
-        });
+      const fetchLeaderboard = async () => {
+        const user = auth.currentUser;
+        if (!user) {
+            setError("You must be logged in.");
+            setLoading(false);
+            return;
+        }
+
+        try {
+            // 🔒 SECURITY FIX: Get User Token
+            const token = await user.getIdToken();
+
+            const res = await fetch('/api/get-leaderboard', { 
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${token}` // <--- Header Added
+                }
+            });
+
+            const result = await res.json();
+            
+            if (!res.ok) throw new Error(result.error || "Failed to fetch leaderboard");
+            
+            // ✅ Optional chaining and fallback to empty array
+            setData(result.leaderboard || []); 
+
+        } catch (err: any) {
+            console.error("Leaderboard UI Error:", err);
+            setError(err.message);
+        } finally {
+            setLoading(false);
+        }
+      };
+
+      fetchLeaderboard();
     }
   }, [isOpen]);
 

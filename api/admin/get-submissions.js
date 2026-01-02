@@ -2,34 +2,49 @@ const admin = require('firebase-admin');
 const allowCors = require('../utils/cors');
 const ALLOWED_ADMINS = JSON.parse(process.env.ALLOWED_ADMINS || "[]");
 
+// --- OPTIMIZATION 1: Global Initialization ---
+if (!admin.apps.length) {
+  admin.initializeApp({
+    credential: admin.credential.cert({
+      projectId: process.env.FIREBASE_PROJECT_ID,
+      clientEmail: process.env.FIREBASE_CLIENT_EMAIL,
+      privateKey: process.env.FIREBASE_PRIVATE_KEY.replace(/\\n/g, '\n'),
+    }),
+  });
+}
+
+// Initialize services globally
+const db = admin.firestore();
+const auth = admin.auth();
+
 const handler = async (req, res) => {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method Not Allowed' });
 
   try {
-    if (!admin.apps.length) {
-      admin.initializeApp({
-        credential: admin.credential.cert({
-          projectId: process.env.FIREBASE_PROJECT_ID,
-          clientEmail: process.env.FIREBASE_CLIENT_EMAIL,
-          privateKey: process.env.FIREBASE_PRIVATE_KEY.replace(/\\n/g, '\n'),
-        }),
-      });
+    // --- OPTIMIZATION 2: Verify Token (Fast & Secure) ---
+    const authHeader = req.headers.authorization;
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      return res.status(401).json({ error: 'Missing or invalid authorization token' });
     }
-    const db = admin.firestore();
-    const { userId, quizId } = req.body;
+
+    const token = authHeader.split('Bearer ')[1];
+    const decodedToken = await auth.verifyIdToken(token);
+    const { email } = decodedToken;
 
     // 1. Security Check
-    const adminRecord = await admin.auth().getUser(userId);
-    if (!ALLOWED_ADMINS.includes(adminRecord.email)) {
+    if (!ALLOWED_ADMINS.includes(email)) {
       return res.status(403).json({ error: 'Unauthorized' });
     }
+
+    // --- Main Logic ---
+    const { quizId } = req.body; // 'userId' is no longer needed
 
     // 2. Fetch Submissions
     const snap = await db.collection('submissions')
       .where('quizId', '==', quizId)
       .get();
 
-    // 3. Map Data directly from the document
+    // 3. Map Data
     const submissions = snap.docs.map(doc => {
       const data = doc.data();
       
@@ -37,7 +52,6 @@ const handler = async (req, res) => {
         id: doc.id,
         ...data,
         // ✅ Use the email already attached to the document
-        // We use "No Email Found" only if the field is literally missing in Firestore
         email: data.email || "No Email Found",
         name: data.name || (data.email ? data.email.split('@')[0] : "Student")
       };
@@ -47,6 +61,9 @@ const handler = async (req, res) => {
 
   } catch (error) {
     console.error("GET SUBMISSIONS ERROR:", error);
+    if (error.code === 'auth/id-token-expired') {
+        return res.status(401).json({ error: 'Token expired' });
+    }
     return res.status(500).json({ error: error.message });
   }
 };

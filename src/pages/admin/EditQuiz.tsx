@@ -55,10 +55,16 @@ export default function EditQuiz() {
 
     const loadData = async () => {
        try {
+          // 🔒 SECURITY FIX: Get Token
+          const token = await user.getIdToken();
+
           // 🚀 CALL SECURE API
           const res = await fetch('/api/admin/get-quiz-details', {
              method: 'POST',
-             headers: {'Content-Type': 'application/json'},
+             headers: {
+                 'Content-Type': 'application/json',
+                 'Authorization': `Bearer ${token}` // <--- Header Added
+             },
              body: JSON.stringify({ userId: user.uid, quizId })
           });
 
@@ -199,12 +205,15 @@ export default function EditQuiz() {
 
   // --- SAVE & REGRADE ---
   const handleSave = async (shouldRegrade: boolean) => {
-    if (!quizId) return;
+    if (!quizId || !user) return;
     if(!meta.expiry || !meta.visibleAt) { alert("Please ensure dates are valid."); return; }
     
     setProcessing(true);
 
     try {
+      // 🔒 SECURITY FIX: Get Token
+      const token = await user.getIdToken();
+
       const visibleAtISO = new Date(meta.visibleAt).toISOString();
       const expiryISO = new Date(meta.expiry).toISOString();
 
@@ -216,9 +225,12 @@ export default function EditQuiz() {
 
       const res = await fetch('/api/admin/edit-quiz', {
           method: 'POST',
-          headers: {'Content-Type': 'application/json'},
+          headers: {
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${token}` // <--- Header Added
+          },
           body: JSON.stringify({
-              userId: user?.uid,
+              userId: user.uid,
               quizId,
               meta: metaPayload,
               questions,
@@ -243,7 +255,7 @@ export default function EditQuiz() {
     }
   };
 
-  // ✅ SKELETON LOADER (Replaces blank screen)
+  // ✅ SKELETON LOADER
   if (loading) return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 p-6 font-sans">
         <div className="max-w-4xl mx-auto space-y-8">
@@ -251,7 +263,6 @@ export default function EditQuiz() {
                 <div className="h-8 w-48 bg-slate-200 dark:bg-slate-800 rounded-lg animate-pulse"></div>
                 <div className="h-8 w-24 bg-slate-200 dark:bg-slate-800 rounded-lg animate-pulse"></div>
             </div>
-            {/* Meta Form Skeleton */}
             <div className="bg-white dark:bg-slate-900 p-6 rounded-2xl border border-gray-200 dark:border-slate-800 shadow-sm h-64 animate-pulse">
                 <div className="grid grid-cols-2 gap-6 h-full">
                     <div className="bg-slate-100 dark:bg-slate-800 rounded-lg h-12"></div>
@@ -260,7 +271,6 @@ export default function EditQuiz() {
                     <div className="bg-slate-100 dark:bg-slate-800 rounded-lg h-12"></div>
                 </div>
             </div>
-            {/* Question Cards Skeleton */}
             <div className="space-y-6">
                 {[1, 2, 3].map(i => (
                     <div key={i} className="bg-white dark:bg-slate-900 h-48 rounded-2xl border border-gray-200 dark:border-slate-800 animate-pulse"></div>
@@ -284,8 +294,8 @@ export default function EditQuiz() {
             🛡️ Safe Edit Mode
           </p>
           <p className="text-sm mt-1 opacity-90">
-             Adding or deleting questions is <b>disabled</b> to preserve student submission integrity. 
-             You can edit text, fix answers, change point values, upload new media, and extend deadlines.
+              Adding or deleting questions is <b>disabled</b> to preserve student submission integrity. 
+              You can edit text, fix answers, change point values, upload new media, and extend deadlines.
           </p>
         </div>
 

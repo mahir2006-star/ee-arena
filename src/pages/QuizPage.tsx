@@ -56,17 +56,24 @@ export default function QuizPage() {
   // 2. INIT & DATA FETCHING
   useEffect(() => {
     const init = async () => {
-      if (!quizId || !auth.currentUser) return;
+      const user = auth.currentUser;
+      if (!quizId || !user) return;
       
       try {
         const start = Date.now();
         
+        // 🔒 SECURITY FIX: Get Token
+        const token = await user.getIdToken();
+
         const res = await fetch('/api/get-quiz', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${token}` // <--- Header Added
+            },
             body: JSON.stringify({ 
                 quizId, 
-                userId: auth.currentUser.uid 
+                userId: user.uid 
             })
         });
 
@@ -139,16 +146,25 @@ export default function QuizPage() {
   // 6. SUBMIT
   const handleSubmit = async (auto = false) => {
     if (mode !== 'TAKE') return;
+    const user = auth.currentUser;
+    if (!user) return;
+
     setLoading(true);
 
     try {
+        // 🔒 SECURITY FIX: Get Token
+        const token = await user.getIdToken();
+
         const res = await fetch('/api/submit-quiz', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${token}` // <--- Header Added
+            },
             body: JSON.stringify({
                 quizId,
-                userId: auth.currentUser?.uid,
-                userEmail: auth.currentUser?.email, 
+                userId: user.uid,
+                userEmail: user.email, 
                 answers
             })
         });
@@ -264,7 +280,7 @@ export default function QuizPage() {
   const isPDF = (url: string) => url?.toLowerCase().includes('.pdf');
   const hasMedia = q?.media && q.media.length > 0;
   const currentMediaUrl = hasMedia ? q.media[mediaIndex] : null;
-  const pointBadge = getPointsBadge(); // Get dynamic badge data
+  const pointBadge = getPointsBadge(); 
 
   return (
     <div className="min-h-screen bg-gray-50 dark:bg-slate-900 transition-colors duration-500 font-sans flex flex-col">
@@ -439,7 +455,7 @@ export default function QuizPage() {
                                 })}
                             </div>
 
-                            {/* RIGHT COLUMN (Uses API data directly now) */}
+                            {/* RIGHT COLUMN */}
                             <div className="flex flex-col gap-3">
                                 <h4 className="text-xs font-bold text-slate-400 uppercase text-center tracking-widest mb-2">Column B</h4>
                                 {q.matchPairs?.map((pair: any, idx: number) => {

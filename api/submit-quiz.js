@@ -1,8 +1,36 @@
 const admin = require('firebase-admin');
 const allowCors = require('./utils/cors');
 
+// --- 1. GLOBAL INITIALIZATION (Performance Fix) ---
+// Runs once when server starts.
+if (!admin.apps.length) {
+    admin.initializeApp({
+        credential: admin.credential.cert({
+            projectId: process.env.FIREBASE_PROJECT_ID,
+            clientEmail: process.env.FIREBASE_CLIENT_EMAIL,
+            privateKey: process.env.FIREBASE_PRIVATE_KEY.replace(/\\n/g, '\n'),
+        }),
+    });
+}
+const db = admin.firestore();
+
 const handler = async (req, res) => {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method Not Allowed' });
+
+  // --- 2. SECURITY CHECK (Added) ---
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      return res.status(401).json({ error: 'Unauthorized: Missing token' });
+  }
+
+  const token = authHeader.split('Bearer ')[1];
+  try {
+      await admin.auth().verifyIdToken(token);
+  } catch (authError) {
+      console.error("Auth Error:", authError);
+      return res.status(403).json({ error: 'Unauthorized: Invalid token' });
+  }
+  // ---------------------------------
 
   const { quizId, userId, userEmail, answers } = req.body;
 
@@ -11,19 +39,10 @@ const handler = async (req, res) => {
   }
 
   try {
-    if (!admin.apps.length) {
-      admin.initializeApp({
-        credential: admin.credential.cert({
-          projectId: process.env.FIREBASE_PROJECT_ID,
-          clientEmail: process.env.FIREBASE_CLIENT_EMAIL,
-          privateKey: process.env.FIREBASE_PRIVATE_KEY.replace(/\\n/g, '\n'),
-        }),
-      });
-    }
-    const db = admin.firestore();
-
     const quizRef = db.collection('quizzes').doc(quizId);
     const subRef = db.collection('submissions').doc(`${quizId}_${userId}`);
+    
+    // Parallel Fetch (Faster)
     const [quizDoc, subDoc] = await Promise.all([ quizRef.get(), subRef.get() ]);
 
     if (!quizDoc.exists) return res.status(404).json({ error: 'Quiz not found' });
@@ -44,13 +63,14 @@ const handler = async (req, res) => {
     const qSnap = await quizRef.collection('questions').get();
     
     // ⚠️ CRITICAL FIX: Sort questions by ID to match 'get-quiz' order
+    // This ensures answers align with the correct questions
     const sortedQuestions = qSnap.docs
         .map(doc => ({ id: doc.id, ...doc.data() }))
         .sort((a,b) => a.id.localeCompare(b.id));
 
     let serverScore = 0;
 
-    // Use sortedQuestions instead of qSnap.docs
+    // --- GRADING LOGIC (Preserved) ---
     sortedQuestions.forEach((qData, index) => {
         const userAns = answers[index];
         
@@ -86,14 +106,15 @@ const handler = async (req, res) => {
         answers: answers,
         score: serverScore,
         status: 'COMPLETED',
-        processed: false, // Essential for sync engine
+        processed: false, // Essential for the Leaderboard Sync Engine
         submittedAt: now
     }, { merge: true });
 
     return res.status(200).json({ success: true, message: "Saved" });
 
   } catch (error) {
+    console.error("Submit Error:", error);
     return res.status(500).json({ error: error.message });
   }
 };
-module.exports=allowCors(handler);
+module.exports = allowCors(handler);

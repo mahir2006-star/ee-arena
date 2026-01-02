@@ -43,18 +43,27 @@ export default function StudentDashboard() {
         navigate('/admin');
       } else {
         setUser(u);
-        fetchData(u.uid);
+        // Pass the user object to fetchData so we can get the token
+        fetchData(u);
       }
     });
     return () => unsubscribe();
   }, [navigate]);
 
-  const fetchData = async (userId: string) => {
+  const fetchData = async (currentUser: any) => {
     try {
+      if (!currentUser) return;
+
+      // 🔒 SECURITY FIX: Get Token
+      const token = await currentUser.getIdToken();
+
       const res = await fetch('/api/get-student-dashboard', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ userId })
+          headers: { 
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${token}` // <--- Header Added
+          },
+          body: JSON.stringify({ userId: currentUser.uid })
       });
       const data = await res.json();
 
@@ -157,7 +166,7 @@ export default function StudentDashboard() {
                { l: 'Missions', v: Object.keys(userSubmissions).length, c: 'text-blue-500', icon: '🚀' },
                { l: 'Total XP', v: totalScore, c: 'text-purple-500', icon: '⚡' },
                { l: 'Streak', v: (<div className="flex flex-col items-center leading-none"><span>{streak.current} 🔥</span><span className="text-[10px] text-slate-400 font-medium mt-1">Best: {streak.max}</span></div>), c: 'text-orange-500', icon: '🔥' }, 
-               { l: 'Global Rank', v: `#${rank}`, c: 'text-amber-500', icon: '🏆' } // ✅ REPLACED STATUS WITH RANK
+               { l: 'Global Rank', v: `#${rank}`, c: 'text-amber-500', icon: '🏆' } 
             ].map((s, i) => (
                <div key={i} className="bg-white dark:bg-slate-900 rounded-3xl p-4 border border-gray-100 dark:border-slate-800 shadow-lg flex flex-col justify-center items-center hover:-translate-y-1 transition-transform duration-300">
                  <span className="text-2xl mb-1">{s.icon}</span>

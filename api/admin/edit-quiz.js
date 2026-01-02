@@ -1,8 +1,23 @@
 const admin = require('firebase-admin');
-const allowCors = require('../utils/cors'); // Check your path!
+const allowCors = require('../utils/cors'); 
 
 // 🔒 SECURITY: List of Allowed Admins
 const ALLOWED_ADMINS = JSON.parse(process.env.ALLOWED_ADMINS || "[]");
+
+// --- OPTIMIZATION 1: Global Initialization ---
+if (!admin.apps.length) {
+  admin.initializeApp({
+    credential: admin.credential.cert({
+      projectId: process.env.FIREBASE_PROJECT_ID,
+      clientEmail: process.env.FIREBASE_CLIENT_EMAIL,
+      privateKey: process.env.FIREBASE_PRIVATE_KEY.replace(/\\n/g, '\n'),
+    }),
+  });
+}
+
+// Initialize services globally
+const db = admin.firestore();
+const auth = admin.auth();
 
 // --- HELPER: SAFE BATCH MANAGER ---
 class BatchManager {
@@ -32,25 +47,23 @@ const handler = async (req, res) => {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method Not Allowed' });
 
   try {
-    // 1. Initialize
-    if (!admin.apps.length) {
-       admin.initializeApp({
-        credential: admin.credential.cert({
-          projectId: process.env.FIREBASE_PROJECT_ID,
-          clientEmail: process.env.FIREBASE_CLIENT_EMAIL,
-          privateKey: process.env.FIREBASE_PRIVATE_KEY.replace(/\\n/g, '\n'),
-        }),
-      });
+    // --- OPTIMIZATION 2: Verify Token (Fast & Secure) ---
+    const authHeader = req.headers.authorization;
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      return res.status(401).json({ error: 'Missing or invalid authorization token' });
     }
-    const db = admin.firestore();
-    const { userId, quizId, meta, questions, shouldRegrade } = req.body;
 
-    // 2. 🔒 Admin Check
-    if (!userId) return res.status(401).json({ error: 'Unauthorized' });
-    const userRecord = await admin.auth().getUser(userId);
-    if (!ALLOWED_ADMINS.includes(userRecord.email)) {
+    const token = authHeader.split('Bearer ')[1];
+    const decodedToken = await auth.verifyIdToken(token);
+    const { email } = decodedToken;
+
+    // 🔒 Admin Check
+    if (!ALLOWED_ADMINS.includes(email)) {
         return res.status(403).json({ error: 'Access Denied' });
     }
+
+    // Main Logic - Note: 'userId' removed from body, we use token identity
+    const { quizId, meta, questions, shouldRegrade } = req.body;
 
     const quizRef = db.collection('quizzes').doc(quizId);
     const quizDoc = await quizRef.get();
@@ -159,6 +172,9 @@ const handler = async (req, res) => {
 
   } catch (error) {
     console.error("Edit Quiz Error:", error);
+    if (error.code === 'auth/id-token-expired') {
+        return res.status(401).json({ error: 'Token expired' });
+    }
     return res.status(500).json({ error: error.message });
   }
 };

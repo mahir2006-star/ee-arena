@@ -1,8 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { auth, db } from '../../firebase'; 
+import { auth } from '../../firebase'; 
 import { signOut } from 'firebase/auth';
-import { doc, getDoc } from 'firebase/firestore'; 
 import { useTheme } from '../../ThemeContext';
 import { isAdmin } from '../../config';
 import LeaderboardOverlay from '../../LeaderBoardOverlay';
@@ -11,13 +10,14 @@ import {
   PieChart, Pie, Cell, Legend 
 } from 'recharts';
 
+// --- TYPES ---
 interface QuizMeta {
   id: string;
   title: string;
   topic: string;
   status: 'LIVE' | 'CLOSED' | 'UPCOMING' | 'EXPIRED'; 
   questionsCount: number;
-  visibleAt?: any; 
+  visibleAt?: any; // Firestore Timestamp or Serialized Date
   expiryDate?: any; 
 }
 
@@ -27,7 +27,18 @@ interface Submission {
   email?: string;
   score: number;
   submittedAt: any;
-  answers: Record<string, any>;
+  answers: Record<string, any> | any[];
+}
+
+interface Question {
+  id: string;
+  text: string;
+  type: 'MCQ' | 'FIB' | 'MATCH';
+  points: number | string;
+  options?: string[];
+  correctIndex?: number;
+  correctAnswer?: string;
+  matchPairs?: { left: string; right: string }[];
 }
 
 export default function AdminDashboard() {
@@ -39,17 +50,22 @@ export default function AdminDashboard() {
   const [selectedQuiz, setSelectedQuiz] = useState<QuizMeta | null>(null);
   const [quizzes, setQuizzes] = useState<QuizMeta[]>([]);
   const [submissions, setSubmissions] = useState<Submission[]>([]);
-  const [quizQuestions, setQuizQuestions] = useState<any[]>([]);
+  const [quizQuestions, setQuizQuestions] = useState<Question[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedSubmission, setSelectedSubmission] = useState<Submission | null>(null);
   const [showLeaderboard, setShowLeaderboard] = useState(false);
 
   useEffect(() => {
-    if (!user) { navigate('/login'); return; }
-    if (!isAdmin(user.email)) { navigate('/student'); } 
-    else { fetchQuizzes(); }
+    const checkAuth = async () => {
+        if (!user) { navigate('/login'); return; }
+        // Client-side check (real security is on backend)
+        if (!isAdmin(user.email)) { navigate('/student'); } 
+        else { fetchQuizzes(); }
+    };
+    checkAuth();
   }, [user, navigate]);
 
+  // --- HELPERS ---
   const formatDate = (dateInput: any) => {
     if (!dateInput) return 'N/A';
     let dateObj: Date | null = null;
@@ -70,19 +86,90 @@ export default function AdminDashboard() {
     } catch (error) { return 'Error'; }
   };
 
+  // --- API CALLS ---
   const fetchQuizzes = async () => {
+    if (!user) return;
     try {
+      const token = await user.getIdToken();
       const res = await fetch('/api/admin/get-dashboard-data', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ userId: auth.currentUser?.uid })
+          headers: { 
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${token}`
+          },
+          body: JSON.stringify({ userId: user.uid })
       });
       const data = await res.json();
-      if(res.ok) setQuizzes(data.quizzes);
+      if(res.ok) setQuizzes(data.quizzes || []);
     } catch (err) { console.error(err); } 
     finally { setLoading(false); }
   };
 
+  const deleteQuiz = async (id: string) => {
+      if (!user) return;
+      const confirm = window.confirm("⚠️ Delete this quiz? This cannot be undone.");
+      if(!confirm) return;
+      
+      const prev = [...quizzes];
+      setQuizzes(quizzes.filter(q => q.id !== id));
+      
+      try {
+          const token = await user.getIdToken();
+          await fetch('/api/admin/delete-quiz', {
+              method: 'POST',
+              headers: { 
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${token}`
+              },
+              body: JSON.stringify({ userId: user.uid, quizId: id })
+          });
+      } catch (err) { 
+          alert("Failed to delete");
+          setQuizzes(prev); 
+      }
+  };
+
+  const handleViewResults = async (quiz: QuizMeta) => {
+    if (!user) return;
+    setSubmissions([]); setQuizQuestions([]); setLoading(true); setSelectedQuiz(quiz); setView('ANALYTICS');
+    try {
+      const token = await user.getIdToken();
+      
+      const [subRes, qRes] = await Promise.all([
+          fetch('/api/admin/get-submissions', {
+              method: 'POST', 
+              headers: { 
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${token}`
+              },
+              body: JSON.stringify({ userId: user.uid, quizId: quiz.id })
+          }),
+          fetch('/api/admin/get-quiz-details', { 
+              method: 'POST', 
+              headers: { 
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${token}`
+              },
+              body: JSON.stringify({ userId: user.uid, quizId: quiz.id })
+          })
+      ]);
+      
+      const subData = await subRes.json();
+      const qData = await qRes.json();
+      
+      if (subRes.ok) {
+        const enriched = (subData.submissions || []).map((sub: any) => ({
+          ...sub,
+          email: sub.email || "Missing in DB" 
+        }));
+        setSubmissions(enriched.sort((a: Submission, b: Submission) => b.score - a.score));
+      }
+      if (qRes.ok) setQuizQuestions(qData.questions || []);
+    } catch (e) { console.error(e); }
+    finally { setLoading(false); }
+  };
+
+  // --- RENDER HELPERS ---
   const renderStatusBadge = (quiz: QuizMeta) => {
     const s = quiz.status;
     let styles = "bg-slate-100 text-slate-500 border-slate-200";
@@ -111,53 +198,6 @@ export default function AdminDashboard() {
     );
   };
 
-  const deleteQuiz = async (id: string) => {
-      const confirm = window.confirm("⚠️ Delete this quiz? This cannot be undone.");
-      if(!confirm) return;
-      const prev = [...quizzes];
-      setQuizzes(quizzes.filter(q => q.id !== id));
-      try {
-          await fetch('/api/admin/delete-quiz', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ userId: auth.currentUser?.uid, quizId: id })
-          });
-      } catch (err) { setQuizzes(prev); }
-  };
-
-  const handleViewResults = async (quiz: QuizMeta) => {
-    setSubmissions([]); setQuizQuestions([]); setLoading(true); setSelectedQuiz(quiz); setView('ANALYTICS');
-    try {
-      const userId = auth.currentUser?.uid;
-      const [subRes, qRes] = await Promise.all([
-          fetch('/api/admin/get-submissions', {
-              method: 'POST', headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ userId, quizId: quiz.id })
-          }),
-          fetch('/api/admin/get-quiz-details', { 
-              method: 'POST', headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ userId, quizId: quiz.id })
-          })
-      ]);
-      const subData = await subRes.json();
-      const qData = await qRes.json();
-      if (subRes.ok) {
-      // 1. Map directly from the API response
-      // 2. Add a simple console log here to verify the data coming from the server
-      console.log("Submissions from API:", subData.submissions);
-      const enriched = subData.submissions.map((sub: any) => ({
-        ...sub,
-        // Ensure we use the email field from the API, with a fallback only if truly empty
-        email: sub.email || "Missing in DB" 
-      }));
-
-      setSubmissions(enriched.sort((a: any, b: any) => b.score - a.score));
-    }
-      if (qRes.ok) setQuizQuestions(qData.questions);
-    } catch (e) { console.error(e); }
-    finally { setLoading(false); }
-  };
-
   const exportCSV = () => {
     if (!submissions.length) return;
     const headers = ["User Email", "Score", "User ID", "Submitted At"];
@@ -183,7 +223,7 @@ export default function AdminDashboard() {
 
   const getDistributionData = () => {
     if (submissions.length === 0 || quizQuestions.length === 0) return [];
-    const totalPoints = quizQuestions.reduce((acc, q) => acc + (parseInt(q.points) || 1), 0);
+    const totalPoints = quizQuestions.reduce((acc, q) => acc + (Number(q.points) || 1), 0);
     const dist = [
       { name: 'Excellent', min: 0.9, count: 0, color: '#22c55e' },
       { name: 'Good', min: 0.7, count: 0, color: '#3b82f6' },
@@ -198,7 +238,7 @@ export default function AdminDashboard() {
   };
 
   // ✅ HELPER: Calculate Points per Question
-  const calculatePoints = (question: any, answer: any) => {
+  const calculatePoints = (question: Question, answer: any) => {
     const maxPoints = Number(question.points) || 1;
     if (answer === undefined || answer === null || answer === "") return 0;
 
@@ -212,7 +252,7 @@ export default function AdminDashboard() {
     }
     if (question.type === 'MATCH') {
         if (!question.matchPairs) return 0;
-        const allCorrect = question.matchPairs.every((pair: any, i: number) => {
+        const allCorrect = question.matchPairs.every((pair, i) => {
             return String(answer[i]).trim() === String(pair.right).trim();
         });
         return allCorrect ? maxPoints : 0;
@@ -220,21 +260,21 @@ export default function AdminDashboard() {
     return 0;
   };
 
-  const renderUserAnswer = (question: any, answer: any) => {
+  const renderUserAnswer = (question: Question, answer: any) => {
       if (answer === undefined || answer === null) return <span className="text-slate-400 italic">No Answer</span>;
       if (question.type === 'MCQ') {
           const isCorrect = Number(answer) === Number(question.correctIndex);
           return (
               <div className="text-sm">
-                  <span className={`font-bold ${isCorrect ? 'text-green-600' : 'text-red-500'}`}>{question.options[Number(answer)] || 'Selected'}</span>
-                  {!isCorrect && <span className="text-slate-400 ml-2">(Correct: {question.options[question.correctIndex]})</span>}
+                  <span className={`font-bold ${isCorrect ? 'text-green-600' : 'text-red-500'}`}>{question.options?.[Number(answer)] || 'Selected'}</span>
+                  {!isCorrect && <span className="text-slate-400 ml-2">(Correct: {question.options?.[question.correctIndex!]})</span>}
               </div>
           );
       }
       if (question.type === 'MATCH') {
           return (
             <div className="grid gap-1 mt-1">
-                {question.matchPairs?.map((pair: any, i: number) => {
+                {question.matchPairs?.map((pair, i) => {
                     const isCorrect = String(answer[i]).trim() === String(pair.right).trim();
                     return (
                         <div key={i} className="text-xs flex gap-2">
@@ -359,8 +399,7 @@ export default function AdminDashboard() {
                 </div>
                 <div className="overflow-y-auto flex-1 space-y-6 pr-2">
                     {quizQuestions.map((q, idx) => {
-                        // ⚡ Calculate score for this specific question
-                        const answer = selectedSubmission.answers[idx];
+                        const answer = (selectedSubmission.answers as any)[idx]; // Type assertion for answers
                         const pointsEarned = calculatePoints(q, answer);
                         const maxPoints = Number(q.points) || 1;
                         
@@ -374,7 +413,7 @@ export default function AdminDashboard() {
                                             ? "bg-green-100 text-green-700 border-green-200 dark:bg-green-900/30 dark:text-green-400 dark:border-green-800" 
                                             : "bg-red-100 text-red-700 border-red-200 dark:bg-red-900/30 dark:text-red-400 dark:border-red-800"
                                     }`}>
-                                        {pointsEarned} / {maxPoints} Pts
+                                            {pointsEarned} / {maxPoints} Pts
                                     </span>
                                 </div>
                                 <p className="font-bold mb-4 text-sm">{q.text}</p>
