@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { auth } from './firebase'; // Adjust path if needed (e.g., '../firebase')
+import { auth } from './firebase'; // Adjust path if needed
 
 export default function LeaderboardOverlay({ isOpen, onClose }: { isOpen: boolean, onClose: () => void }) {
   const [data, setData] = useState<any[]>([]);
@@ -20,14 +20,13 @@ export default function LeaderboardOverlay({ isOpen, onClose }: { isOpen: boolea
         }
 
         try {
-            // 🔒 SECURITY FIX: Get User Token
             const token = await user.getIdToken();
 
             const res = await fetch('/api/get-leaderboard', { 
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
-                    'Authorization': `Bearer ${token}` // <--- Header Added
+                    'Authorization': `Bearer ${token}`
                 }
             });
 
@@ -35,7 +34,6 @@ export default function LeaderboardOverlay({ isOpen, onClose }: { isOpen: boolea
             
             if (!res.ok) throw new Error(result.error || "Failed to fetch leaderboard");
             
-            // ✅ Optional chaining and fallback to empty array
             setData(result.leaderboard || []); 
 
         } catch (err: any) {
@@ -82,9 +80,15 @@ export default function LeaderboardOverlay({ isOpen, onClose }: { isOpen: boolea
             <div className="h-full flex items-center justify-center text-slate-400 font-bold italic">NO DATA RECOVERED</div>
           ) : (
             data.map((item, idx) => (
-              <div key={idx} className={`flex items-center justify-between p-4 rounded-2xl border transition-all ${idx === 0 ? 'bg-yellow-50 border-yellow-200 dark:bg-yellow-900/10 dark:border-yellow-900/50' : 'bg-slate-50 dark:bg-slate-800/50 border-transparent'}`}>
+              // 🟢 CHANGE 1: Styling uses item.rank so all #1s get gold
+              <div key={idx} className={`flex items-center justify-between p-4 rounded-2xl border transition-all ${item.rank === 1 ? 'bg-yellow-50 border-yellow-200 dark:bg-yellow-900/10 dark:border-yellow-900/50' : 'bg-slate-50 dark:bg-slate-800/50 border-transparent'}`}>
                 <div className="flex items-center gap-4">
-                  <span className={`w-8 font-black italic ${idx === 0 ? 'text-yellow-600' : 'text-slate-400'}`}>#{idx + 1}</span>
+                  
+                  {/* 🟢 CHANGE 2: Display item.rank to handle ties correctly */}
+                  <span className={`w-8 font-black italic ${item.rank === 1 ? 'text-yellow-600' : 'text-slate-400'}`}>
+                    #{item.rank}
+                  </span>
+                  
                   <div>
                     <p className="font-bold text-sm leading-none">{item.id}</p>
                     <span className="text-[9px] font-bold uppercase text-purple-500">Level {item.level}</span>
@@ -97,7 +101,8 @@ export default function LeaderboardOverlay({ isOpen, onClose }: { isOpen: boolea
                   </div>
                   <div>
                     <p className="text-[9px] font-bold text-slate-400 uppercase">Total XP</p>
-                    <p className="font-black text-purple-600 leading-none">{item.totalXp}</p>
+                    {/* 🟢 CHANGE 3: Use totalPoints to match backend API */}
+                    <p className="font-black text-purple-600 leading-none">{item.totalPoints}</p>
                   </div>
                 </div>
               </div>

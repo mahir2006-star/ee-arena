@@ -1,4 +1,3 @@
-// api/register.js
 const admin = require('firebase-admin');
 const allowCors = require('./utils/cors');
 
@@ -15,6 +14,9 @@ if (!admin.apps.length) {
   });
 }
 
+// Initialize Firestore
+const db = admin.firestore();
+
 const handler = async (req, res) => {
   if (req.method !== 'POST') {
     return res.status(405).send({ message: 'Only POST requests allowed' });
@@ -27,8 +29,7 @@ const handler = async (req, res) => {
     return res.status(403).json({ error: 'Access Denied: @iitk.ac.in email required.' });
   }
 
-  // 3. 🔒 PASSWORD COMPLEXITY CHECK (New!)
-  // Rules: At least 6 chars, 1 Uppercase, 1 Lowercase, 1 Special Char
+  // 3. 🔒 PASSWORD COMPLEXITY CHECK
   const strongPasswordRegex = /^(?=.*[a-z])(?=.*[A-Z])(?=.*[^a-zA-Z0-9]).{6,}$/;
   
   if (!password || !strongPasswordRegex.test(password)) {
@@ -38,8 +39,7 @@ const handler = async (req, res) => {
   }
 
   try {
-    // 4. Create the user
-    // We strictly set emailVerified: false so the Frontend triggers the SMTP email
+    // 4. Create the user in Authentication
     const userRecord = await admin.auth().createUser({
       email: email,
       password: password,
@@ -47,12 +47,29 @@ const handler = async (req, res) => {
       disabled: false,
     });
 
+    // 5. ✅ CREATE FIRESTORE PROFILE
+    // We initialize all the specific fields here to prevent 'undefined' errors later.
+    await db.collection('users').doc(userRecord.uid).set({
+      uid: userRecord.uid,
+      email: email,
+      totalPoints: 0,
+      
+      // Streak Data
+      currentStreak: 0,
+      maxStreak: 0,        // 🟢 Added (Good practice)
+      archivedStreak: 0,   // 🟢 Added (Required for Restore Logic)
+      streakShields: 3,    // Giving 3 shields on signup
+      // Dates
+      lastActiveDate: new Date().toISOString(),
+      createdAt: new Date().toISOString()
+    });
+
     return res.status(200).json({ message: 'Success', uid: userRecord.uid });
 
   } catch (error) {
     console.error('Error creating new user:', error);
     
-    // Check if user already exists to give a cleaner error
+    // Check if user already exists
     if (error.code === 'auth/email-already-exists') {
       return res.status(409).json({ error: 'This email is already registered.' });
     }
@@ -60,4 +77,5 @@ const handler = async (req, res) => {
     return res.status(500).json({ error: error.message });
   }
 };
-module.exports=allowCors(handler);
+
+module.exports = allowCors(handler);

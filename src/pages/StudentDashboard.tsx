@@ -17,6 +17,15 @@ interface Quiz {
   status: string;         
 }
 
+interface UserStats {
+  totalPoints: number;
+  currentStreak: number;
+  maxStreak: number;
+  streakShields: number;
+  archivedStreak: number; 
+  lastLogDate?: string;   
+}
+
 export default function StudentDashboard() {
   const navigate = useNavigate();
   const { theme, toggleTheme } = useTheme();
@@ -25,12 +34,17 @@ export default function StudentDashboard() {
   const [quizzes, setQuizzes] = useState<Quiz[]>([]);
   const [userSubmissions, setUserSubmissions] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
+  const [actionLoading, setActionLoading] = useState(false); 
   
-  // Stats from Backend Sync
-  const [streak, setStreak] = useState({ current: 0, max: 0 }); 
-  const [totalScore, setTotalScore] = useState(0);
+  const [stats, setStats] = useState<UserStats>({ 
+    totalPoints: 0, 
+    currentStreak: 0, 
+    maxStreak: 0, 
+    streakShields: 0,
+    archivedStreak: 0 
+  });
+  
   const [rank, setRank] = useState<number | string>("...");
-
   const [showLeaderboard, setShowLeaderboard] = useState(false);
 
   useEffect(() => {
@@ -43,7 +57,6 @@ export default function StudentDashboard() {
         navigate('/admin');
       } else {
         setUser(u);
-        // Pass the user object to fetchData so we can get the token
         fetchData(u);
       }
     });
@@ -54,14 +67,13 @@ export default function StudentDashboard() {
     try {
       if (!currentUser) return;
 
-      // 🔒 SECURITY FIX: Get Token
       const token = await currentUser.getIdToken();
 
       const res = await fetch('/api/get-student-dashboard', {
           method: 'POST',
           headers: { 
             'Content-Type': 'application/json',
-            'Authorization': `Bearer ${token}` // <--- Header Added
+            'Authorization': `Bearer ${token}` 
           },
           body: JSON.stringify({ userId: currentUser.uid })
       });
@@ -69,23 +81,23 @@ export default function StudentDashboard() {
 
       if (!res.ok) throw new Error(data.error);
 
-      // 1. Update stats from the server's pre-computed "users" collection
       if (data.userStats) {
-        setTotalScore(data.userStats.totalXP || 0);
-        setStreak({ 
-          current: data.userStats.currentStreak || 0, 
-          max: data.userStats.maxStreak || 0 
+        setStats({
+            totalPoints: data.userStats.totalPoints || 0,
+            currentStreak: data.userStats.currentStreak || 0,
+            maxStreak: data.userStats.maxStreak || 0,
+            streakShields: data.userStats.streakShields || 0,
+            archivedStreak: data.userStats.archivedStreak || 0, 
+            lastLogDate: data.userStats.lastActiveDate || null   
         });
         setRank(data.rank || "N/A");
       }
 
-      // 2. Map submissions for the quiz cards
       const subsMap: Record<string, number> = {};
       data.submissions?.forEach((sub: any) => {
         subsMap[sub.quizId] = sub.score || 0;
       });
 
-      // 3. Process quiz statuses based on submissions
       const loadedQuizzes = data.quizzes.map((q: Quiz) => {
         const isSubmitted = subsMap.hasOwnProperty(q.id);
         let finalStatus = q.status; 
@@ -102,6 +114,65 @@ export default function StudentDashboard() {
       console.error("Dashboard Fetch Error:", err);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const checkRestoreEligibility = () => {
+    if (!stats.lastLogDate) return false;
+    const today = new Date();
+    const lastActive = new Date(stats.lastLogDate);
+    today.setHours(0, 0, 0, 0);
+    lastActive.setHours(0, 0, 0, 0);
+    const diffTime = Math.abs(today.getTime() - lastActive.getTime());
+    const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24)); 
+    return diffDays === 2 && stats.archivedStreak > 0;
+  };
+
+  const canRestore = checkRestoreEligibility();
+
+  const handleUseShield = async () => {
+    if (!user) return;
+    if (!canRestore) return; 
+
+    if (stats.streakShields <= 0) {
+        alert("⛔ You have no shields left!");
+        return;
+    }
+
+    const confirm = window.confirm(
+        `🛡️ RESTORE STREAK?\n\nYou missed yesterday! Use 1 Shield to restore your streak to ${stats.archivedStreak} days?`
+    );
+    if (!confirm) return;
+
+    setActionLoading(true);
+
+    try {
+        const token = await user.getIdToken();
+        const res = await fetch('/api/use-shield', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${token}`
+            },
+            body: JSON.stringify({ userId: user.uid })
+        });
+
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error);
+
+        setStats(prev => ({
+            ...prev,
+            streakShields: prev.streakShields - 1,
+            currentStreak: prev.archivedStreak, 
+            archivedStreak: 0 
+        }));
+
+        alert("✅ Streak Restored! Now complete a mission to continue.");
+
+    } catch (error: any) {
+        alert("❌ Failed: " + error.message);
+    } finally {
+        setActionLoading(false);
     }
   };
 
@@ -124,7 +195,8 @@ export default function StudentDashboard() {
 
   return (
     <div className="min-h-screen transition-colors duration-500 bg-gray-50 dark:bg-slate-950 font-sans text-slate-800 dark:text-slate-200">
-      {/* Header */}
+      
+      {/* --- HEADER --- */}
       <header className="sticky top-0 z-30 backdrop-blur-xl bg-white/70 dark:bg-slate-900/70 border-b border-gray-200 dark:border-slate-800">
         <div className="max-w-7xl mx-auto px-6 py-4 flex justify-between items-center">
           <div className="flex items-center gap-3">
@@ -132,6 +204,12 @@ export default function StudentDashboard() {
             <span className="font-bold tracking-widest uppercase text-sm md:text-base">Mission Control</span>
           </div>
           <div className="flex items-center gap-4">
+             {/* Small Shield Counter for Context */}
+             <div className="hidden md:flex items-center gap-1 bg-blue-50 dark:bg-blue-900/20 px-3 py-1 rounded-full text-xs font-bold text-blue-600 dark:text-blue-400 border border-blue-100 dark:border-blue-800/50">
+                <span>🛡️</span>
+                <span>{stats.streakShields}</span>
+             </div>
+
              <button 
                onClick={() => setShowLeaderboard(true)}
                className="hidden md:flex items-center gap-2 bg-amber-500/10 text-amber-600 dark:text-amber-400 px-4 py-2 rounded-lg text-xs font-bold hover:bg-amber-500 hover:text-white transition-all border border-amber-500/20"
@@ -149,35 +227,113 @@ export default function StudentDashboard() {
       </header>
 
       <main className="max-w-7xl mx-auto px-6 py-10">
-        {/* Profile and Stats Section */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-12">
+        
+        {/* --- STATS & STREAK HERO SECTION --- */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-12">
+          
+          {/* 1. Profile Card (Stays same) */}
           <div className="bg-white dark:bg-slate-900 rounded-3xl p-6 border border-gray-100 dark:border-slate-800 shadow-xl flex items-center gap-6 relative overflow-hidden group">
             <div className="absolute top-0 right-0 w-32 h-32 bg-purple-500/10 rounded-full blur-2xl -mr-10 -mt-10"></div>
             <div className="z-10">
                <h2 className="text-xl font-black tracking-tight text-slate-800 dark:text-white">Cadet {user?.uid ? user.uid.substring(0, 12) : 'Loading...'}</h2>
                <p className="text-xs text-slate-500 font-mono uppercase truncate max-w-[150px]">{user?.email}</p>
-               <span className="inline-flex mt-2 items-center gap-1 px-3 py-1 bg-purple-100 dark:bg-purple-900/30 text-purple-600 dark:text-purple-400 text-[10px] font-bold rounded-full uppercase">Level {Math.floor(totalScore / 100) + 1}</span>
+               <span className="inline-flex mt-2 items-center gap-1 px-3 py-1 bg-purple-100 dark:bg-purple-900/30 text-purple-600 dark:text-purple-400 text-[10px] font-bold rounded-full uppercase">Level {Math.floor(stats.totalPoints / 100) + 1}</span>
             </div>
           </div>
           
-          {/* Stat Cards */}
-          <div className="md:col-span-2 grid grid-cols-2 sm:grid-cols-4 gap-4">
-            {[
-               { l: 'Missions', v: Object.keys(userSubmissions).length, c: 'text-blue-500', icon: '🚀' },
-               { l: 'Total XP', v: totalScore, c: 'text-purple-500', icon: '⚡' },
-               { l: 'Streak', v: (<div className="flex flex-col items-center leading-none"><span>{streak.current} 🔥</span><span className="text-[10px] text-slate-400 font-medium mt-1">Best: {streak.max}</span></div>), c: 'text-orange-500', icon: '🔥' }, 
-               { l: 'Global Rank', v: `#${rank}`, c: 'text-amber-500', icon: '🏆' } 
-            ].map((s, i) => (
-               <div key={i} className="bg-white dark:bg-slate-900 rounded-3xl p-4 border border-gray-100 dark:border-slate-800 shadow-lg flex flex-col justify-center items-center hover:-translate-y-1 transition-transform duration-300">
-                 <span className="text-2xl mb-1">{s.icon}</span>
-                 <p className="text-[10px] uppercase font-bold text-slate-400 tracking-wider mb-1 text-center">{s.l}</p>
-                 <div className={`text-xl font-black ${s.c}`}>{s.v}</div>
-               </div>
-            ))}
+          {/* 2. THE NEW HERO STREAK SECTION (Spans 2 cols) */}
+          <div className="lg:col-span-2 flex flex-col gap-4">
+            
+            {/* 🔥 BIG STREAK HERO CARD */}
+            <div className={`relative w-full rounded-3xl p-6 shadow-2xl overflow-hidden border border-white/10 flex flex-col sm:flex-row items-center justify-between gap-6 transition-all duration-500
+                ${canRestore 
+                    ? 'bg-gradient-to-br from-rose-600 to-red-900 shadow-red-500/20'  // Broken/Restore Mode
+                    : stats.currentStreak > 0
+                        ? 'bg-gradient-to-br from-orange-500 to-amber-600 shadow-orange-500/30' // Active Mode
+                        : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800' // Inactive Mode
+                }
+            `}>
+                {/* Background Effects */}
+                {(stats.currentStreak > 0 || canRestore) && (
+                    <div className="absolute top-0 right-0 w-64 h-64 bg-white/10 rounded-full blur-3xl -mr-16 -mt-16 pointer-events-none"></div>
+                )}
+
+                <div className="flex items-center gap-5 z-10">
+                    <div className={`text-5xl ${stats.currentStreak > 0 || canRestore ? 'animate-bounce' : 'grayscale opacity-50'}`}>
+                        🔥
+                    </div>
+                    <div>
+                        <p className={`text-xs font-bold uppercase tracking-widest ${
+                            stats.currentStreak > 0 || canRestore ? 'text-white/80' : 'text-slate-400'
+                        }`}>
+                            {canRestore ? "CRITICAL ALERT" : "Current Streak"}
+                        </p>
+                        <h3 className={`text-4xl font-black ${
+                            stats.currentStreak > 0 || canRestore ? 'text-white' : 'text-slate-800 dark:text-white'
+                        }`}>
+                            {canRestore ? stats.archivedStreak : stats.currentStreak} <span className="text-lg font-bold opacity-70">Days</span>
+                        </h3>
+                        <p className={`text-xs mt-1 ${
+                            stats.currentStreak > 0 || canRestore ? 'text-white/90' : 'text-slate-500'
+                        }`}>
+                            {canRestore 
+                                ? "You missed yesterday! Use a shield to repair." 
+                                : `Your personal best is ${stats.maxStreak} days.`}
+                        </p>
+                    </div>
+                </div>
+
+                {/* INTEGRATED ACTION BUTTON */}
+                <div className="z-10 w-full sm:w-auto">
+                    {canRestore ? (
+                        <button 
+                            onClick={handleUseShield}
+                            disabled={actionLoading}
+                            className="w-full sm:w-auto px-6 py-3 bg-white text-red-600 font-black rounded-xl shadow-lg hover:bg-red-50 transition-all transform hover:scale-105 active:scale-95 flex items-center justify-center gap-2"
+                        >
+                            {actionLoading ? "Repairing..." : "🛡️ REPAIR STREAK"}
+                        </button>
+                    ) : (
+                        <div className={`px-4 py-2 rounded-xl text-xs font-bold border backdrop-blur-md flex items-center gap-2 ${
+                            stats.currentStreak > 0 
+                                ? 'bg-white/20 text-white border-white/30' 
+                                : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border-slate-200 dark:border-slate-700'
+                        }`}>
+                            {stats.currentStreak > 0 ? "🔥 Streak Active" : "🌑 No Active Streak"}
+                        </div>
+                    )}
+                </div>
+            </div>
+
+            {/* 3. SECONDARY STATS ROW (Shields, XP, Rank) */}
+            <div className="grid grid-cols-3 gap-4">
+                
+                {/* Shields */}
+                <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 border border-gray-100 dark:border-slate-800 shadow-sm flex flex-col items-center justify-center">
+                    <span className="text-xl mb-1">🛡️</span>
+                    <p className="text-[9px] uppercase font-bold text-slate-400 tracking-wider">Shields</p>
+                    <p className="text-lg font-black text-blue-600 dark:text-blue-400">{stats.streakShields}</p>
+                </div>
+
+                {/* XP */}
+                <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 border border-gray-100 dark:border-slate-800 shadow-sm flex flex-col items-center justify-center">
+                    <span className="text-xl mb-1">⚡</span>
+                    <p className="text-[9px] uppercase font-bold text-slate-400 tracking-wider">Total XP</p>
+                    <p className="text-lg font-black text-purple-600 dark:text-purple-400">{stats.totalPoints}</p>
+                </div>
+
+                {/* Rank */}
+                <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 border border-gray-100 dark:border-slate-800 shadow-sm flex flex-col items-center justify-center">
+                    <span className="text-xl mb-1">🏆</span>
+                    <p className="text-[9px] uppercase font-bold text-slate-400 tracking-wider">Rank</p>
+                    <p className="text-lg font-black text-amber-500">#{rank}</p>
+                </div>
+
+            </div>
           </div>
         </div>
 
-        {/* Assignments Section */}
+        {/* --- ASSIGNMENTS --- */}
         <div className="flex items-center gap-3 mb-8">
             <div className="h-8 w-1.5 bg-gradient-to-b from-blue-500 to-purple-600 rounded-full"></div>
             <h2 className="text-2xl font-bold tracking-tight">Assigned Objectives</h2>

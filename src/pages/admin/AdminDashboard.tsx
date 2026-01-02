@@ -17,7 +17,7 @@ interface QuizMeta {
   topic: string;
   status: 'LIVE' | 'CLOSED' | 'UPCOMING' | 'EXPIRED'; 
   questionsCount: number;
-  visibleAt?: any; // Firestore Timestamp or Serialized Date
+  visibleAt?: any; 
   expiryDate?: any; 
 }
 
@@ -51,14 +51,16 @@ export default function AdminDashboard() {
   const [quizzes, setQuizzes] = useState<QuizMeta[]>([]);
   const [submissions, setSubmissions] = useState<Submission[]>([]);
   const [quizQuestions, setQuizQuestions] = useState<Question[]>([]);
+  
   const [loading, setLoading] = useState(true);
+  const [actionLoading, setActionLoading] = useState(false); 
+  
   const [selectedSubmission, setSelectedSubmission] = useState<Submission | null>(null);
   const [showLeaderboard, setShowLeaderboard] = useState(false);
 
   useEffect(() => {
     const checkAuth = async () => {
         if (!user) { navigate('/login'); return; }
-        // Client-side check (real security is on backend)
         if (!isAdmin(user.email)) { navigate('/student'); } 
         else { fetchQuizzes(); }
     };
@@ -91,12 +93,10 @@ export default function AdminDashboard() {
     if (!user) return;
     try {
       const token = await user.getIdToken();
+      // ✅ KEPT SEPARATE (As requested)
       const res = await fetch('/api/admin/get-dashboard-data', {
           method: 'POST',
-          headers: { 
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${token}`
-          },
+          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
           body: JSON.stringify({ userId: user.uid })
       });
       const data = await res.json();
@@ -105,23 +105,80 @@ export default function AdminDashboard() {
     finally { setLoading(false); }
   };
 
+  // --- ACTIONS ---
+  const handleResetLeaderboard = async () => {
+    if(!window.confirm("⚠️ DANGER ZONE\n\nAre you sure you want to reset the ENTIRE leaderboard?\nThis will set everyone's Score to 0.\n\nType 'YES' to confirm.")) return;
+    
+    setActionLoading(true);
+    try {
+        const token = await user?.getIdToken();
+        // ✅ KEPT SEPARATE
+        const res = await fetch('/api/admin/reset-leaderboard', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+            body: JSON.stringify({ userId: user?.uid })
+        });
+        if(res.ok) alert("✅ Leaderboard has been reset.");
+        else throw new Error("Failed");
+    } catch(e) { alert("Error resetting leaderboard."); }
+    finally { setActionLoading(false); }
+  };
+
+  const handleGlobalEmail = async () => {
+    if(!window.confirm("📢 SEND GLOBAL REMINDER?\n\nThis will email ALL users to come back to the platform.\nProceed?")) return;
+    
+    setActionLoading(true);
+    try {
+        const token = await user?.getIdToken();
+        // ✅ KEPT SEPARATE
+        const res = await fetch('/api/admin/send-reminder', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+            body: JSON.stringify({ userId: user?.uid })
+        });
+        if(res.ok) alert("✅ Emails sent successfully!");
+        else throw new Error("Failed");
+    } catch(e) { alert("Error sending emails."); }
+    finally { setActionLoading(false); }
+  };
+
+  const handleRemindPending = async (quizId: string) => {
+    if(!window.confirm("🔔 NUDGE PENDING STUDENTS?\n\nThis will email ONLY students who have NOT attempted this specific quiz yet.")) return;
+
+    setActionLoading(true);
+    try {
+        const token = await user?.getIdToken();
+        // ✅ KEPT SEPARATE
+        const res = await fetch('/api/admin/remind-pending', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+            body: JSON.stringify({ quizId })
+        });
+        const data = await res.json();
+        if(res.ok) alert(`✅ Reminder sent to ${data.count} students!`);
+        else throw new Error(data.error);
+    } catch(e: any) { alert("Error: " + e.message); }
+    finally { setActionLoading(false); }
+  };
+
   const deleteQuiz = async (id: string) => {
       if (!user) return;
-      const confirm = window.confirm("⚠️ Delete this quiz? This cannot be undone.");
-      if(!confirm) return;
+      if(!window.confirm("⚠️ Delete this quiz? This cannot be undone.")) return;
       
       const prev = [...quizzes];
       setQuizzes(quizzes.filter(q => q.id !== id));
       
       try {
           const token = await user.getIdToken();
-          await fetch('/api/admin/delete-quiz', {
+          // 🟢 UPDATED: Use quiz-ops (DELETE) since you deleted 'delete-quiz.js'
+          await fetch('/api/admin/quiz-ops', {
               method: 'POST',
-              headers: { 
-                'Content-Type': 'application/json',
-                'Authorization': `Bearer ${token}`
-              },
-              body: JSON.stringify({ userId: user.uid, quizId: id })
+              headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+              body: JSON.stringify({ 
+                  op: 'DELETE', 
+                  userId: user.uid, 
+                  quizId: id 
+              })
           });
       } catch (err) { 
           alert("Failed to delete");
@@ -136,21 +193,19 @@ export default function AdminDashboard() {
       const token = await user.getIdToken();
       
       const [subRes, qRes] = await Promise.all([
+          // ✅ KEPT SEPARATE: get-submissions
           fetch('/api/admin/get-submissions', {
-              method: 'POST', 
-              headers: { 
-                'Content-Type': 'application/json',
-                'Authorization': `Bearer ${token}`
-              },
+              method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
               body: JSON.stringify({ userId: user.uid, quizId: quiz.id })
           }),
-          fetch('/api/admin/get-quiz-details', { 
-              method: 'POST', 
-              headers: { 
-                'Content-Type': 'application/json',
-                'Authorization': `Bearer ${token}`
-              },
-              body: JSON.stringify({ userId: user.uid, quizId: quiz.id })
+          // 🟢 UPDATED: quiz-ops (GET_DETAILS) since you merged 'get-quiz-details.js'
+          fetch('/api/admin/quiz-ops', { 
+              method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+              body: JSON.stringify({ 
+                  op: 'GET_DETAILS', 
+                  userId: user.uid, 
+                  quizId: quiz.id 
+              })
           })
       ]);
       
@@ -159,8 +214,7 @@ export default function AdminDashboard() {
       
       if (subRes.ok) {
         const enriched = (subData.submissions || []).map((sub: any) => ({
-          ...sub,
-          email: sub.email || "Missing in DB" 
+          ...sub, email: sub.email || "Missing in DB" 
         }));
         setSubmissions(enriched.sort((a: Submission, b: Submission) => b.score - a.score));
       }
@@ -169,28 +223,19 @@ export default function AdminDashboard() {
     finally { setLoading(false); }
   };
 
-  // --- RENDER HELPERS ---
+  // --- RENDER HELPERS (Unchanged) ---
   const renderStatusBadge = (quiz: QuizMeta) => {
     const s = quiz.status;
     let styles = "bg-slate-100 text-slate-500 border-slate-200";
     let label:string = s;
 
-    if (s === 'LIVE') {
-        styles = "bg-green-100 text-green-700 border-green-200";
-        label = "🟢 LIVE NOW";
-    } else if (s === 'UPCOMING') {
-        styles = "bg-yellow-100 text-yellow-700 border-yellow-200";
-        label = "⏳ YET TO START";
-    } else if (s === 'EXPIRED' || s === 'CLOSED') {
-        styles = "bg-red-100 text-red-700 border-red-200";
-        label = "🔴 EXPIRED";
-    }
+    if (s === 'LIVE') { styles = "bg-green-100 text-green-700 border-green-200"; label = "🟢 LIVE NOW"; }
+    else if (s === 'UPCOMING') { styles = "bg-yellow-100 text-yellow-700 border-yellow-200"; label = "⏳ YET TO START"; }
+    else if (s === 'EXPIRED' || s === 'CLOSED') { styles = "bg-red-100 text-red-700 border-red-200"; label = "🔴 EXPIRED"; }
 
     return (
         <div className="flex flex-col gap-1">
-            <span className={`px-2 py-1 rounded text-[10px] font-bold border w-fit ${styles}`}>
-                {label}
-            </span>
+            <span className={`px-2 py-1 rounded text-[10px] font-bold border w-fit ${styles}`}>{label}</span>
             <span className="text-[10px] text-slate-400 font-mono">
                 {s === 'UPCOMING' ? `Starts: ${formatDate(quiz.visibleAt)}` : `Ends: ${formatDate(quiz.expiryDate)}`}
             </span>
@@ -202,8 +247,7 @@ export default function AdminDashboard() {
     if (!submissions.length) return;
     const headers = ["User Email", "Score", "User ID", "Submitted At"];
     const rows = submissions.map(sub => [sub.email || "N/A", sub.score, sub.userId, `"${formatDate(sub.submittedAt)}"`]);
-    const csvContent = [headers.join(","), ...rows.map(e => e.join(","))].join("\n");
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const blob = new Blob([[headers.join(","), ...rows.map(e => e.join(","))].join("\n")], { type: 'text/csv;charset=utf-8;' });
     const link = document.createElement("a");
     link.href = URL.createObjectURL(blob);
     link.setAttribute("download", `${selectedQuiz?.title}_Results.csv`);
@@ -237,25 +281,14 @@ export default function AdminDashboard() {
     return dist.filter(d => d.count > 0);
   };
 
-  // ✅ HELPER: Calculate Points per Question
   const calculatePoints = (question: Question, answer: any) => {
     const maxPoints = Number(question.points) || 1;
     if (answer === undefined || answer === null || answer === "") return 0;
-
-    if (question.type === 'MCQ') {
-        return Number(answer) === Number(question.correctIndex) ? maxPoints : 0;
-    }
-    if (question.type === 'FIB') {
-        const safeUser = String(answer).trim().toLowerCase();
-        const safeCorrect = String(question.correctAnswer || "").trim().toLowerCase();
-        return safeUser === safeCorrect ? maxPoints : 0;
-    }
+    if (question.type === 'MCQ') return Number(answer) === Number(question.correctIndex) ? maxPoints : 0;
+    if (question.type === 'FIB') return String(answer).trim().toLowerCase() === String(question.correctAnswer || "").trim().toLowerCase() ? maxPoints : 0;
     if (question.type === 'MATCH') {
         if (!question.matchPairs) return 0;
-        const allCorrect = question.matchPairs.every((pair, i) => {
-            return String(answer[i]).trim() === String(pair.right).trim();
-        });
-        return allCorrect ? maxPoints : 0;
+        return question.matchPairs.every((pair, i) => String(answer[i]).trim() === String(pair.right).trim()) ? maxPoints : 0;
     }
     return 0;
   };
@@ -274,15 +307,12 @@ export default function AdminDashboard() {
       if (question.type === 'MATCH') {
           return (
             <div className="grid gap-1 mt-1">
-                {question.matchPairs?.map((pair, i) => {
-                    const isCorrect = String(answer[i]).trim() === String(pair.right).trim();
-                    return (
-                        <div key={i} className="text-xs flex gap-2">
-                            <span className="text-slate-500">{pair.left} →</span>
-                            <span className={isCorrect ? 'text-green-600 font-bold' : 'text-red-500 font-bold'}>{answer[i] || 'None'}</span>
-                        </div>
-                    )
-                })}
+                {question.matchPairs?.map((pair, i) => (
+                    <div key={i} className="text-xs flex gap-2">
+                        <span className="text-slate-500">{pair.left} →</span>
+                        <span className={String(answer[i]).trim() === String(pair.right).trim() ? 'text-green-600 font-bold' : 'text-red-500 font-bold'}>{answer[i] || 'None'}</span>
+                    </div>
+                ))}
             </div>
           );
       }
@@ -297,10 +327,7 @@ export default function AdminDashboard() {
         <div className="max-w-7xl mx-auto px-6 py-4 flex justify-between items-center">
             <h1 className="font-bold uppercase text-sm">Faculty Console</h1>
             <div className="flex gap-4">
-                <button 
-                  onClick={() => setShowLeaderboard(true)}
-                  className="bg-amber-500 hover:bg-amber-600 text-white px-3 py-1 rounded text-[10px] font-bold shadow-lg transition-all"
-                >
+                <button onClick={() => setShowLeaderboard(true)} className="bg-amber-500 hover:bg-amber-600 text-white px-3 py-1 rounded text-[10px] font-bold shadow-lg transition-all">
                   🏆 RANKINGS
                 </button>
                 <button onClick={toggleTheme}>{theme === 'dark' ? '☀️' : '🌙'}</button>
@@ -316,6 +343,24 @@ export default function AdminDashboard() {
               <h2 className="text-2xl font-bold">Mission Control</h2>
               <button onClick={() => navigate('/admin/create')} className="px-6 py-3 bg-purple-600 hover:bg-purple-700 text-white font-bold rounded-lg">+ Create Quiz</button>
             </div>
+
+            {/* 🔥 NEW ZONE CONTROLS SECTION */}
+            <div className="bg-white dark:bg-slate-900 p-6 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm mb-8 flex flex-col md:flex-row gap-6 items-center justify-between">
+                <div>
+                    <h3 className="text-lg font-bold text-slate-800 dark:text-white mb-1">⚡ Platform Actions</h3>
+                    <p className="text-xs text-slate-500">Global controls for user engagement and scores.</p>
+                </div>
+                <div className="flex gap-4">
+                    <button 
+                        onClick={handleResetLeaderboard} 
+                        disabled={actionLoading}
+                        className="px-5 py-2.5 bg-red-50 dark:bg-red-900/10 text-red-600 dark:text-red-400 font-bold rounded-xl border border-red-100 dark:border-red-900/30 hover:bg-red-100 dark:hover:bg-red-900/30 transition disabled:opacity-50"
+                    >
+                        {actionLoading ? "Processing..." : "💀 Reset Leaderboard"}
+                    </button>
+                </div>
+            </div>
+
             <div className="bg-white dark:bg-slate-900 rounded-xl shadow-lg border border-gray-200 dark:border-slate-800 overflow-hidden">
               <table className="w-full text-left">
                 <thead className="bg-gray-50 dark:bg-slate-800 text-slate-500 text-xs uppercase font-bold">
@@ -342,9 +387,24 @@ export default function AdminDashboard() {
         {view === 'ANALYTICS' && selectedQuiz && (
           <div className="animate-fade-in-up">
             <div className="flex justify-between items-center mb-6">
-                <button onClick={() => setView('LIST')} className="text-sm font-bold text-slate-500 hover:text-purple-500 transition">← Back</button>
-                <button onClick={exportCSV} className="bg-green-600 text-white px-4 py-2 rounded text-sm font-bold">📥 Export CSV</button>
+                <div className="flex items-center gap-4">
+                    <button onClick={() => setView('LIST')} className="text-sm font-bold text-slate-500 hover:text-purple-500 transition">← Back</button>
+                    <h2 className="text-xl font-bold border-l-2 border-slate-300 pl-4">{selectedQuiz.title}</h2>
+                </div>
+                <div className="flex gap-3">
+                    <button 
+                        onClick={() => handleRemindPending(selectedQuiz.id)} 
+                        disabled={actionLoading}
+                        className="bg-amber-100 text-amber-800 border border-amber-200 px-4 py-2 rounded text-sm font-bold hover:bg-amber-200 transition disabled:opacity-50 mr-3"
+                    >
+                        {actionLoading ? "Sending..." : "🔔 Nudge Pending"}
+                    </button>
+                    <button onClick={exportCSV} className="bg-green-600 text-white px-4 py-2 rounded text-sm font-bold shadow hover:bg-green-500 transition">
+                        📥 Export CSV
+                    </button>
+                </div>
             </div>
+
             {loading ? <div className="text-center py-20 font-bold">Analyzing Data...</div> : (
               <>
                 <div className="grid grid-cols-4 gap-4 mb-8">
@@ -399,22 +459,14 @@ export default function AdminDashboard() {
                 </div>
                 <div className="overflow-y-auto flex-1 space-y-6 pr-2">
                     {quizQuestions.map((q, idx) => {
-                        const answer = (selectedSubmission.answers as any)[idx]; // Type assertion for answers
+                        const answer = (selectedSubmission.answers as any)[idx];
                         const pointsEarned = calculatePoints(q, answer);
                         const maxPoints = Number(q.points) || 1;
-                        
                         return (
                             <div key={idx} className="bg-slate-50 dark:bg-slate-800/50 p-5 rounded-xl border border-gray-100 dark:border-slate-800">
                                 <div className="flex justify-between items-start mb-2">
                                     <span className="text-[10px] uppercase font-bold bg-slate-200 dark:bg-slate-700 px-2 py-1 rounded text-slate-500 inline-block">Q{idx+1} • {q.type}</span>
-                                    {/* ✅ POINTS BADGE */}
-                                    <span className={`text-xs font-bold px-2 py-1 rounded border ${
-                                        pointsEarned === maxPoints 
-                                            ? "bg-green-100 text-green-700 border-green-200 dark:bg-green-900/30 dark:text-green-400 dark:border-green-800" 
-                                            : "bg-red-100 text-red-700 border-red-200 dark:bg-red-900/30 dark:text-red-400 dark:border-red-800"
-                                    }`}>
-                                            {pointsEarned} / {maxPoints} Pts
-                                    </span>
+                                    <span className={`text-xs font-bold px-2 py-1 rounded border ${pointsEarned === maxPoints ? "bg-green-100 text-green-700 border-green-200 dark:bg-green-900/30 dark:text-green-400 dark:border-green-800" : "bg-red-100 text-red-700 border-red-200 dark:bg-red-900/30 dark:text-red-400 dark:border-red-800"}`}>{pointsEarned} / {maxPoints} Pts</span>
                                 </div>
                                 <p className="font-bold mb-4 text-sm">{q.text}</p>
                                 <div className="pl-4 border-l-2 border-slate-300 dark:border-slate-600">{renderUserAnswer(q, answer)}</div>
@@ -426,10 +478,7 @@ export default function AdminDashboard() {
          </div>
       )}
 
-      <LeaderboardOverlay 
-        isOpen={showLeaderboard} 
-        onClose={() => setShowLeaderboard(false)} 
-      />
+      <LeaderboardOverlay isOpen={showLeaderboard} onClose={() => setShowLeaderboard(false)} />
     </div>
   );
 }
