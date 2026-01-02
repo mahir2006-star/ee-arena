@@ -1,8 +1,11 @@
-// api/admin/remind-pending.js
-import nodemailer from 'nodemailer';
-import admin from 'firebase-admin';
+const nodemailer = require('nodemailer');
+const admin = require('firebase-admin');
+const allowCors = require('../utils/cors'); // ✅ Import CORS wrapper
 
-// 1. Initialize Firebase Admin
+// 🔒 1. DEFINE ALLOWED ADMINS
+const ALLOWED_ADMINS = JSON.parse(process.env.ALLOWED_ADMINS || "[]");
+
+// Initialize Firebase Admin
 if (!admin.apps.length) {
   admin.initializeApp({
     credential: admin.credential.cert({
@@ -14,8 +17,9 @@ if (!admin.apps.length) {
 }
 
 const db = admin.firestore();
+const auth = admin.auth(); 
 
-// 2. Configure IITK SMTP Transporter
+// Configure IITK SMTP Transporter
 const transporter = nodemailer.createTransport({
   host: "mmtp.iitk.ac.in",
   port: 465,
@@ -29,12 +33,28 @@ const transporter = nodemailer.createTransport({
   }
 });
 
-export default async function handler(req, res) {
+const handler = async (req, res) => {
+  // CORS check is handled by allowCors wrapper now, but method check stays
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method Not Allowed' });
   }
 
   try {
+    // 🔒 2. SECURITY CHECK START
+    const authHeader = req.headers.authorization;
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      return res.status(401).json({ error: 'Unauthorized: Missing token' });
+    }
+
+    const token = authHeader.split('Bearer ')[1];
+    const decodedToken = await auth.verifyIdToken(token);
+    const { email } = decodedToken;
+
+    if (!ALLOWED_ADMINS.includes(email)) {
+        return res.status(403).json({ error: 'Unauthorized: Admin access required' });
+    }
+    // 🔒 SECURITY CHECK END
+
     const { quizId } = req.body;
     if (!quizId) return res.status(400).json({ error: "Missing quizId" });
 
@@ -65,9 +85,7 @@ export default async function handler(req, res) {
       return res.status(200).json({ message: "Everyone has finished! 🎉" });
     }
 
-    // C. SEND EMAIL IN BATCHES (The Fix)
-    // IITK SMTP might block if you send too many BCCs at once. 
-    // We send in chunks of 50.
+    // C. SEND EMAIL IN BATCHES
     const CHUNK_SIZE = 50;
     for (let i = 0; i < pendingEmails.length; i += CHUNK_SIZE) {
         const chunk = pendingEmails.slice(i, i + CHUNK_SIZE);
@@ -95,6 +113,12 @@ export default async function handler(req, res) {
 
   } catch (error) {
     console.error("Email Error:", error);
+    if (error.code === 'auth/id-token-expired') {
+        return res.status(401).json({ error: 'Token expired' });
+    }
     res.status(500).json({ error: error.message });
   }
-}
+};
+
+// ✅ WRAP WITH CORS UTILITY
+module.exports = allowCors(handler);
