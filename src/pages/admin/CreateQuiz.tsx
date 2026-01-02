@@ -138,7 +138,7 @@ export default function CreateQuiz() {
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
                   {/* 1. Question Media (Images & PDFs) */}
                   <div className="p-3 bg-slate-50 dark:bg-slate-800/50 border border-dashed border-slate-300 dark:border-slate-700 rounded-xl">
-                      <label className="text-[10px] uppercase font-bold text-slate-400 mb-2 block">Question Media (Images/PDF)</label>
+                      <label className="text-[10px] uppercase font-bold text-slate-400 mb-2 block">Question Media (Images)</label>
                       <input type="file" multiple accept="image/*" className="text-xs w-full text-slate-500 mb-2" onChange={(e) => handleUpload(e.target.files, 'q_image', qIdx)} disabled={uploading} />
                       <div className="flex flex-wrap gap-2 mt-2">
                           {q.media.map((url, i) => {
@@ -155,7 +155,7 @@ export default function CreateQuiz() {
                   </div>
                   {/* 2. Solution Files */}
                   <div className="p-3 bg-emerald-50 dark:bg-emerald-900/10 border border-dashed border-emerald-300 dark:border-emerald-800 rounded-xl">
-                      <label className="text-[10px] uppercase font-bold text-emerald-600 mb-2 block">Solution Files</label>
+                      <label className="text-[10px] uppercase font-bold text-emerald-600 mb-2 block">Solution Files (Images)</label>
                       <input type="file" multiple accept="image/*" className="text-xs w-full text-emerald-600 mb-2" onChange={(e) => handleUpload(e.target.files, 'q_solution', qIdx)} disabled={uploading} />
                       <div className="flex flex-wrap gap-2 mt-2">
                           {q.solutionMedia.map((url, i) => {

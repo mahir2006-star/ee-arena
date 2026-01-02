@@ -178,7 +178,7 @@ export default function EditQuiz() {
               
                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
                   <div className="p-3 bg-slate-50 dark:bg-slate-800/50 border border-dashed border-slate-300 dark:border-slate-700 rounded-xl">
-                    <label className="text-[10px] uppercase font-bold text-slate-400 mb-2 block">Question Media</label>
+                    <label className="text-[10px] uppercase font-bold text-slate-400 mb-2 block">Question Media (Images)</label>
                     <input type="file" multiple accept="image/*" className="text-xs w-full text-slate-500 mb-2" onChange={(e) => handleUpload(e.target.files, 'q_image', qIdx)} disabled={uploading} />
                     <div className="flex flex-wrap gap-2 mt-2">
                         {q.media.map((url, i) => {
@@ -188,7 +188,7 @@ export default function EditQuiz() {
                     </div>
                 </div>
                 <div className="p-3 bg-emerald-50 dark:bg-emerald-900/10 border border-dashed border-emerald-300 dark:border-emerald-800 rounded-xl">
-                    <label className="text-[10px] uppercase font-bold text-emerald-600 mb-2 block">Solution Files</label>
+                    <label className="text-[10px] uppercase font-bold text-emerald-600 mb-2 block">Solution Files (Images)</label>
                     <input type="file" multiple accept="image/*" className="text-xs w-full text-emerald-600 mb-2" onChange={(e) => handleUpload(e.target.files, 'q_solution', qIdx)} disabled={uploading} />
                     <div className="flex flex-wrap gap-2 mt-2">
                         {q.solutionMedia.map((url, i) => ( <div key={i} className="relative group/img w-16 h-16 flex items-center justify-center bg-white border border-emerald-200 rounded"> <span className="text-[8px] font-bold text-emerald-600">FILE {i+1}</span> <button onClick={()=>removeMedia(qIdx, 'q_solution', i)} className="absolute -top-1 -right-1 bg-red-500 text-white rounded-full w-4 h-4 text-[10px] flex items-center justify-center opacity-0 group-hover/img:opacity-100">×</button> </div> ))}
