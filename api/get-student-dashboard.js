@@ -36,11 +36,20 @@ class BatchManager {
 async function syncLeaderboard(dbInstance) {
     try {
         const now = admin.firestore.Timestamp.now();
+        
+        // 🟢 UPDATE START: Define Buffer Logic
+        // This ensures we only process quizzes that expired at least 10 mins ago.
+        const BUFFER_MINUTES = 10; 
+        const bufferMillis = BUFFER_MINUTES * 60 * 1000;
+        const processingCutoff = admin.firestore.Timestamp.fromMillis(now.toMillis() - bufferMillis);
+        // 🟢 UPDATE END
+
         const todayStr = new Date().toDateString();
 
         const staleQuizzes = await dbInstance.collection('quizzes')
             .where('processed', '==', false)
-            .where('expiryDate', '<=', now)
+            // 🟢 UPDATE: Check against 'processingCutoff' instead of 'now'
+            .where('expiryDate', '<=', processingCutoff)
             .get();
 
         if (staleQuizzes.empty) return;
@@ -161,7 +170,7 @@ const handler = async (req, res) => {
   if (!userId) return res.status(400).json({ error: 'Missing userId' });
 
   try {
-    syncLeaderboard(db);
+    await syncLeaderboard(db);
 
     const now = admin.firestore.Timestamp.now();
 

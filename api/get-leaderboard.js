@@ -40,10 +40,17 @@ async function syncLeaderboard(dbInstance) {
         const now = admin.firestore.Timestamp.now();
         const todayStr = new Date().toDateString();
 
+        // 🟢 ADDED BUFFER LOGIC:
+        // Delay processing by 10 minutes to allow late submissions/network lag
+        const BUFFER_MINUTES = 10;
+        const cutoffMillis = now.toMillis() - (BUFFER_MINUTES * 60 * 1000);
+        const processingCutoff = admin.firestore.Timestamp.fromMillis(cutoffMillis);
+
         // 1. Check for quizzes to process
         const staleQuizzes = await dbInstance.collection('quizzes')
             .where('processed', '==', false)
-            .where('expiryDate', '<=', now)
+            // 🟢 UPDATED: Check against processingCutoff instead of 'now'
+            .where('expiryDate', '<=', processingCutoff)
             .orderBy('expiryDate', 'asc')
             .get();
 
