@@ -197,6 +197,18 @@ export default function QuizPage() {
       setSelectedLeft(null);
   };
 
+  // ✅ HELPER: Optimize Cloudinary Images
+  const getOptimizedUrl = (url: string) => {
+    if (!url) return "";
+    if (url.includes('.pdf')) return url; // Don't touch PDFs
+    
+    // Inject optimization params after '/upload/'
+    // w_800: Resize width to 800px (good for laptop/mobile)
+    // f_auto: Convert to WebP (smaller file size)
+    // q_auto: Intelligent compression (human eye can't see diff)
+    return url.replace('/upload/', '/upload/w_1600,f_auto,q_auto/');
+  };
+
   const q = questions[currentQ];
 
   // ✅ HELPER: Get Badge Info
@@ -346,7 +358,7 @@ export default function QuizPage() {
 
                 {hasMedia && (
                     <div className="mb-8 relative group mt-4 h-[400px] w-full bg-gray-100 dark:bg-slate-900 rounded-xl overflow-hidden flex items-center justify-center border border-slate-200 dark:border-slate-700">
-                        {isPDF(currentMediaUrl) ? <iframe src={currentMediaUrl} className="w-full h-full" /> : <img src={currentMediaUrl} className="w-full h-full object-contain" />}
+                        {isPDF(currentMediaUrl) ? <iframe src={currentMediaUrl} className="w-full h-full" /> : <img src={getOptimizedUrl(currentMediaUrl)} className="w-full h-full object-contain" />}
                         {q.media.length > 1 && (
                             <>
                                 <button onClick={() => setMediaIndex(i => i === 0 ? q.media.length - 1 : i - 1)} className="absolute left-4 p-2 bg-black/50 text-white rounded-full">←</button>
@@ -567,7 +579,8 @@ export default function QuizPage() {
                       <div ref={sliderRef} className="flex gap-4 overflow-x-auto snap-x snap-mandatory scrollbar-hide pb-4 px-2 scroll-smooth">
                         {q.solutionMedia.map((url: string, index: number) => {
                           const isFilePDF = isPDF(url);
-                          const optimizedUrl = isFilePDF ? url : url.replace('/upload/', '/upload/c_limit,w_1000,f_auto,q_auto/');
+                          // Apply optimization for solution images as well
+                          const optimizedUrl = isFilePDF ? url : getOptimizedUrl(url);
 
                           return (
                             <div key={index} className="flex-shrink-0 w-[100%] md:w-[100%] snap-center">

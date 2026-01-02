@@ -170,6 +170,15 @@ export default function CreateQuiz() {
     setQuestions(newQ);
   };
 
+  // ✅ HELPER: Optimize Images for Preview (Thumbnail Size)
+  const getOptimizedUrl = (url: string) => {
+    if (!url) return "";
+    if (url.includes('.pdf')) return url; // Don't touch PDFs
+    
+    // w_300 is enough for the small preview boxes in the admin panel
+    return url.replace('/upload/', '/upload/w_300,f_auto,q_auto/');
+  };
+
   // --- PUBLISH (UPDATED WITH TOKEN & TIMEZONE) ---
   const handlePublish = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -293,6 +302,9 @@ export default function CreateQuiz() {
                       <div className="flex flex-wrap gap-2 mt-2">
                           {q.media.map((url, i) => {
                               const isPdf = url.toLowerCase().endsWith('.pdf');
+                              // ✅ OPTIMIZATION APPLIED HERE
+                              const previewUrl = isPdf ? url : getOptimizedUrl(url);
+
                               return (
                                   <div key={i} className="relative group/img w-16 h-16 border rounded bg-white overflow-hidden flex items-center justify-center">
                                       {isPdf ? (
@@ -301,7 +313,7 @@ export default function CreateQuiz() {
                                              <span className="text-[8px] font-bold">PDF</span>
                                           </a>
                                       ) : (
-                                          <img src={url} className="w-full h-full object-cover" alt="preview" />
+                                          <img src={previewUrl} className="w-full h-full object-cover" alt="preview" />
                                       )}
                                       <div className="absolute inset-0 bg-black/60 opacity-0 group-hover/img:opacity-100 flex items-center justify-center gap-1 transition z-10">
                                           <button onClick={()=>moveMedia(qIdx, 'media', i, 'left')} className="text-white hover:text-blue-300 text-[10px] px-1">◀</button>
@@ -319,16 +331,26 @@ export default function CreateQuiz() {
                       <label className="text-[10px] uppercase font-bold text-emerald-600 mb-2 block">Solution Files</label>
                       <input type="file" multiple accept="image/*,application/pdf" className="text-xs w-full text-emerald-600 mb-2" onChange={(e) => handleUpload(e.target.files, 'q_solution', qIdx)} disabled={uploading} />
                       <div className="flex flex-wrap gap-2 mt-2">
-                          {q.solutionMedia.map((url, i) => (
-                              <div key={i} className="relative group/img w-16 h-16 flex items-center justify-center bg-white border border-emerald-200 rounded">
-                                  <span className="text-[8px] font-bold text-emerald-600">FILE {i+1}</span>
-                                  <div className="absolute inset-0 bg-black/60 opacity-0 group-hover/img:opacity-100 flex items-center justify-center gap-1 transition">
-                                      <button onClick={()=>moveMedia(qIdx, 'solutionMedia', i, 'left')} className="text-white hover:text-blue-300 text-[10px] px-1">◀</button>
-                                      <button onClick={()=>removeMedia(qIdx, 'solutionMedia', i)} className="text-red-400 hover:text-red-500 font-bold text-xs px-1">×</button>
-                                      <button onClick={()=>moveMedia(qIdx, 'solutionMedia', i, 'right')} className="text-white hover:text-blue-300 text-[10px] px-1">▶</button>
-                                  </div>
-                              </div>
-                          ))}
+                          {q.solutionMedia.map((url, i) => {
+                              const isPdf = url.toLowerCase().endsWith('.pdf');
+                              // ✅ OPTIMIZATION APPLIED HERE TOO
+                              const previewUrl = isPdf ? url : getOptimizedUrl(url);
+
+                              return (
+                                <div key={i} className="relative group/img w-16 h-16 flex items-center justify-center bg-white border border-emerald-200 rounded">
+                                    {isPdf ? (
+                                        <span className="text-[8px] font-bold text-emerald-600">PDF {i+1}</span>
+                                    ) : (
+                                        <img src={previewUrl} className="w-full h-full object-cover" alt="preview" />
+                                    )}
+                                    <div className="absolute inset-0 bg-black/60 opacity-0 group-hover/img:opacity-100 flex items-center justify-center gap-1 transition">
+                                        <button onClick={()=>moveMedia(qIdx, 'solutionMedia', i, 'left')} className="text-white hover:text-blue-300 text-[10px] px-1">◀</button>
+                                        <button onClick={()=>removeMedia(qIdx, 'solutionMedia', i)} className="text-red-400 hover:text-red-500 font-bold text-xs px-1">×</button>
+                                        <button onClick={()=>moveMedia(qIdx, 'solutionMedia', i, 'right')} className="text-white hover:text-blue-300 text-[10px] px-1">▶</button>
+                                    </div>
+                                </div>
+                              );
+                          })}
                       </div>
                   </div>
               </div>

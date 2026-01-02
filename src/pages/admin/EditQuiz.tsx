@@ -55,15 +55,13 @@ export default function EditQuiz() {
 
     const loadData = async () => {
        try {
-          // 🔒 SECURITY FIX: Get Token
           const token = await user.getIdToken();
 
-          // 🚀 CALL SECURE API
           const res = await fetch('/api/admin/get-quiz-details', {
              method: 'POST',
              headers: {
                  'Content-Type': 'application/json',
-                 'Authorization': `Bearer ${token}` // <--- Header Added
+                 'Authorization': `Bearer ${token}`
              },
              body: JSON.stringify({ userId: user.uid, quizId })
           });
@@ -75,7 +73,6 @@ export default function EditQuiz() {
 
           const data = await res.json();
 
-          // Helper: Convert Firestore Timestamp
           const formatTime = (ts: any) => {
              if (!ts) return '';
              if (typeof ts === 'string') return ts.substring(0, 16); 
@@ -97,7 +94,6 @@ export default function EditQuiz() {
              expiry: formatTime(data.meta.expiryDate)
           });
 
-          // Ensure questions have all fields
           const loadedQuestions = data.questions.map((q: any) => ({
              ...q,
              options: q.options || ['', '', '', ''],
@@ -141,12 +137,6 @@ export default function EditQuiz() {
   const addMatchPair = (qIndex: number) => {
     const newQ = [...questions];
     newQ[qIndex].matchPairs.push({ left: '', right: '' });
-    setQuestions(newQ);
-  };
-
-  const removeMatchPair = (qIndex: number, pIndex: number) => {
-    const newQ = [...questions];
-    newQ[qIndex].matchPairs = newQ[qIndex].matchPairs.filter((_, i) => i !== pIndex);
     setQuestions(newQ);
   };
 
@@ -203,6 +193,16 @@ export default function EditQuiz() {
     setQuestions(newQ);
   };
 
+  // ✅ HELPER: Optimize Images for Preview
+  // This makes the Edit Page load fast and saves bandwidth
+  const getOptimizedUrl = (url: string) => {
+    if (!url) return "";
+    if (url.includes('.pdf')) return url; // Don't touch PDFs
+    
+    // Resize to thumbnail size (w_300) for the edit view
+    return url.replace('/upload/', '/upload/w_300,f_auto,q_auto/');
+  };
+
   // --- SAVE & REGRADE ---
   const handleSave = async (shouldRegrade: boolean) => {
     if (!quizId || !user) return;
@@ -211,7 +211,6 @@ export default function EditQuiz() {
     setProcessing(true);
 
     try {
-      // 🔒 SECURITY FIX: Get Token
       const token = await user.getIdToken();
 
       const visibleAtISO = new Date(meta.visibleAt).toISOString();
@@ -223,17 +222,27 @@ export default function EditQuiz() {
           expiry: expiryISO
       };
 
+      const cleanedQuestions = questions.map(q => {
+          if (q.type === 'MATCH') {
+              return {
+                  ...q,
+                  matchPairs: q.matchPairs.filter(p => p.left.trim() !== '' || p.right.trim() !== '')
+              };
+          }
+          return q;
+      });
+
       const res = await fetch('/api/admin/edit-quiz', {
           method: 'POST',
           headers: {
               'Content-Type': 'application/json',
-              'Authorization': `Bearer ${token}` // <--- Header Added
+              'Authorization': `Bearer ${token}`
           },
           body: JSON.stringify({
               userId: user.uid,
               quizId,
               meta: metaPayload,
-              questions,
+              questions: cleanedQuestions,
               shouldRegrade
           })
       });
@@ -354,9 +363,11 @@ export default function EditQuiz() {
                     <div className="flex flex-wrap gap-2 mt-2">
                         {q.media.map((url, i) => {
                             const isPdf = url.toLowerCase().endsWith('.pdf');
+                            // ✅ OPTIMIZATION APPLIED HERE
+                            const previewUrl = isPdf ? url : getOptimizedUrl(url);
                             return (
                                 <div key={i} className="relative group/img w-16 h-16 border rounded bg-white overflow-hidden flex items-center justify-center">
-                                    {isPdf ? <span className="text-[8px] font-bold">PDF</span> : <img src={url} className="w-full h-full object-cover" alt="prev"/>}
+                                    {isPdf ? <span className="text-[8px] font-bold">PDF</span> : <img src={previewUrl} className="w-full h-full object-cover" alt="prev"/>}
                                     <button onClick={()=>removeMedia(qIdx, 'q_image', i)} className="absolute -top-1 -right-1 bg-red-500 text-white rounded-full w-4 h-4 text-[10px] flex items-center justify-center opacity-0 group-hover/img:opacity-100">×</button>
                                 </div>
                             );
@@ -407,9 +418,12 @@ export default function EditQuiz() {
                         <input type="text" placeholder="Left" className="flex-1 p-2 rounded-lg border outline-none bg-white dark:bg-slate-900 border-gray-200 dark:border-slate-800 text-sm" value={pair.left} onChange={e => updateMatchPair(qIdx, pIdx, 'left', e.target.value)} />
                         <span className="text-slate-400">→</span>
                         <input type="text" placeholder="Right" className="flex-1 p-2 rounded-lg border outline-none bg-emerald-50 dark:bg-emerald-900/20 border-emerald-200 dark:border-emerald-800 text-sm" value={pair.right} onChange={e => updateMatchPair(qIdx, pIdx, 'right', e.target.value)} />
+                        {/* ❌ REMOVED DELETE BUTTON HERE */}
                       </div>
                     ))}
                   </div>
+                  {/* Optional: Add pair button is kept in case they want to add more, but delete is gone */}
+                  <button onClick={() => addMatchPair(qIdx)} className="mt-3 text-xs font-bold text-purple-500 hover:underline">+ Add Pair</button>
                 </div>
               )}
 
