@@ -33,7 +33,7 @@ export default function CreateQuiz() {
 
   const addQuestion = () => {
     setQuestions([...questions, {
-      id: `q${questions.length + 1}`, type: 'MCQ', text: '', media: [], solutionMedia: [],
+      id: `q_${Date.now()}` , type: 'MCQ', text: '', media: [], solutionMedia: [],
       options: ['', '', '', ''], correctIndex: 0, correctAnswer: '', matchPairs: [{ left: '', right: '' }, { left: '', right: '' }], points: 1
     }]);
   };

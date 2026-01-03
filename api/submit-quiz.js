@@ -1,8 +1,6 @@
 const admin = require('firebase-admin');
 const allowCors = require('./utils/cors');
 
-// --- 1. GLOBAL INITIALIZATION (Performance Fix) ---
-// Runs once when server starts.
 if (!admin.apps.length) {
     admin.initializeApp({
         credential: admin.credential.cert({
@@ -17,7 +15,6 @@ const db = admin.firestore();
 const handler = async (req, res) => {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method Not Allowed' });
 
-  // --- 2. SECURITY CHECK (Added) ---
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
       return res.status(401).json({ error: 'Unauthorized: Missing token' });
@@ -27,10 +24,8 @@ const handler = async (req, res) => {
   try {
       await admin.auth().verifyIdToken(token);
   } catch (authError) {
-      console.error("Auth Error:", authError);
       return res.status(403).json({ error: 'Unauthorized: Invalid token' });
   }
-  // ---------------------------------
 
   const { quizId, userId, userEmail, answers } = req.body;
 
@@ -42,7 +37,6 @@ const handler = async (req, res) => {
     const quizRef = db.collection('quizzes').doc(quizId);
     const subRef = db.collection('submissions').doc(`${quizId}_${userId}`);
     
-    // Parallel Fetch (Faster)
     const [quizDoc, subDoc] = await Promise.all([ quizRef.get(), subRef.get() ]);
 
     if (!quizDoc.exists) return res.status(404).json({ error: 'Quiz not found' });
@@ -50,7 +44,6 @@ const handler = async (req, res) => {
     const quizData = quizDoc.data();
     const now = admin.firestore.Timestamp.now();
 
-    // 2-minute buffer for network lag
     const BUFFER_MILLIS = 2 * 60 * 1000; 
     if (now.toMillis() > (quizData.expiryDate.toMillis() + BUFFER_MILLIS)) {
        return res.status(403).json({ error: 'Submission Rejected: Deadline passed.' });
@@ -62,18 +55,15 @@ const handler = async (req, res) => {
 
     const qSnap = await quizRef.collection('questions').get();
     
-    // ⚠️ CRITICAL FIX: Sort questions by ID to match 'get-quiz' order
-    // This ensures answers align with the correct questions
+    // Sort questions by ID to match 'get-quiz' order
     const sortedQuestions = qSnap.docs
         .map(doc => ({ id: doc.id, ...doc.data() }))
         .sort((a,b) => a.id.localeCompare(b.id));
 
     let serverScore = 0;
 
-    // --- GRADING LOGIC (Preserved) ---
     sortedQuestions.forEach((qData, index) => {
         const userAns = answers[index];
-        
         if (userAns !== undefined && userAns !== null && userAns !== "") {
             
             if (qData.type === 'MCQ') {
@@ -106,7 +96,7 @@ const handler = async (req, res) => {
         answers: answers,
         score: serverScore,
         status: 'COMPLETED',
-        processed: false, // Essential for the Leaderboard Sync Engine
+        processed: false,
         submittedAt: now
     }, { merge: true });
 

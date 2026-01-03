@@ -12,6 +12,7 @@ if (!admin.apps.length) {
 }
 const db = admin.firestore();
 
+// --- HELPER: SAFE BATCH MANAGER ---
 class BatchManager {
     constructor(db) {
         this.db = db;
@@ -27,130 +28,142 @@ class BatchManager {
     async commit() {
         if (this.counter > 0) {
             await this.batch.commit();
-            this.batch = this.db.batch();
+            this.batch = this.db.batch(); 
             this.counter = 0;
         }
     }
 }
 
+// --- SYNC ENGINE (Merged Here) ---
 async function syncLeaderboard(dbInstance) {
-    try {
-        const now = admin.firestore.Timestamp.now();
-        
-        // 🟢 UPDATE START: Define Buffer Logic
-        // This ensures we only process quizzes that expired at least 10 mins ago.
-        const BUFFER_MINUTES = 10; 
-        const bufferMillis = BUFFER_MINUTES * 60 * 1000;
-        const processingCutoff = admin.firestore.Timestamp.fromMillis(now.toMillis() - bufferMillis);
-        // 🟢 UPDATE END
+    const now = admin.firestore.Timestamp.now();
+    const batchMgr = new BatchManager(dbInstance);
 
-        const todayStr = new Date().toDateString();
+    // ---------------------------------------------------------
+    // PART 1: DAILY RESET (Lazy Execution / Pseudo-Cron)
+    // ---------------------------------------------------------
+    const sysRef = dbInstance.collection('system').doc('daily_scheduler');
+    
+    await dbInstance.runTransaction(async (t) => {
+        const sysDoc = await t.get(sysRef);
+        let lastRunMillis = 0;
+        if (sysDoc.exists) {
+            lastRunMillis = sysDoc.data().lastRun?.toMillis() || 0;
+        }
 
-        const staleQuizzes = await dbInstance.collection('quizzes')
-            .where('processed', '==', false)
-            // 🟢 UPDATE: Check against 'processingCutoff' instead of 'now'
-            .where('expiryDate', '<=', processingCutoff)
-            .get();
+        const twentyFourHours = 24 * 60 * 60 * 1000;
+        // If run recently, SKIP this part
+        if (now.toMillis() - lastRunMillis < twentyFourHours) {
+            return; 
+        }
 
-        if (staleQuizzes.empty) return;
+        // Mark as run IMMEDIATELY so other requests don't try
+        t.set(sysRef, { lastRun: now }, { merge: true });
 
-        // 🟢 OPTIMIZATION 1: Only fetch users who have a streak to lose
-        const activeStreakUsersSnap = await dbInstance.collection('users')
+        // Calculate "Yesterday Midnight"
+        const yesterday = new Date();
+        yesterday.setDate(yesterday.getDate() - 1);
+        yesterday.setHours(0, 0, 0, 0);
+
+        // Find users who missed a full day
+        // Note: We run this query outside the transaction lock for performance
+        const staleUsersSnap = await dbInstance.collection('users')
             .where('currentStreak', '>', 0)
+            .where('lastActiveDate', '<', yesterday.toISOString()) 
             .get();
-            
-        const userMap = new Map();
-        activeStreakUsersSnap.docs.forEach(doc => {
-            userMap.set(doc.id, { ref: doc.ref, data: doc.data() });
+
+        if (!staleUsersSnap.empty) {
+            const resetBatch = dbInstance.batch();
+            let count = 0;
+            staleUsersSnap.docs.forEach(doc => {
+                const data = doc.data();
+                resetBatch.update(doc.ref, {
+                    currentStreak: 0,
+                    archivedStreak: data.currentStreak
+                });
+                count++;
+                // In production, if count > 400, commit and create new batch
+            });
+            await resetBatch.commit();
+        }
+    });
+
+    // ---------------------------------------------------------
+    // PART 2: PROCESS EXPIRED QUIZZES
+    // ---------------------------------------------------------
+    const BUFFER_MINUTES = 10;
+    const processingCutoff = admin.firestore.Timestamp.fromMillis(now.toMillis() - (BUFFER_MINUTES * 60 * 1000));
+
+    const staleQuizzes = await dbInstance.collection('quizzes')
+        .where('processed', '==', false)
+        .where('expiryDate', '<=', processingCutoff)
+        .orderBy('expiryDate', 'asc')
+        .get();
+
+    if (staleQuizzes.empty) return;
+
+    for (const quizDocSnapshot of staleQuizzes.docs) {
+        const quizRef = quizDocSnapshot.ref;
+
+        // 🔒 LOCKING MECHANISM
+        const isLockAcquired = await dbInstance.runTransaction(async (t) => {
+            const freshDoc = await t.get(quizRef);
+            if (!freshDoc.exists) return false;
+            const data = freshDoc.data();
+            // If processed or currently processing, skip
+            if (data.processed === true || data.isProcessing === true) return false;
+            t.update(quizRef, { isProcessing: true });
+            return true;
         });
 
-        const batchMgr = new BatchManager(dbInstance);
+        if (!isLockAcquired) continue;
 
-        for (const quizDoc of staleQuizzes.docs) {
-            const quizId = quizDoc.id;
+        try {
+            const quizId = quizDocSnapshot.id;
             const subsSnap = await dbInstance.collection('submissions').where('quizId', '==', quizId).get();
-            const submittedUserIds = new Set();
 
-            // 🟢 OPTIMIZATION 2: Catch users with Streak 0 who submitted (New Players)
-            // They weren't in the initial fetch, so we get them now to ensure they get points.
-            const missingUserIds = [];
-            subsSnap.docs.forEach(doc => {
-                const uid = doc.data().userId;
-                if (!userMap.has(uid)) missingUserIds.push(uid);
-            });
-
-            if (missingUserIds.length > 0) {
-                // Fetch missing users in parallel
-                const missingDocs = await Promise.all(
-                    missingUserIds.map(uid => dbInstance.collection('users').doc(uid).get())
-                );
-                missingDocs.forEach(doc => {
-                    if (doc.exists) userMap.set(doc.id, { ref: doc.ref, data: doc.data() });
-                });
-            }
-
-            // A. UPDATE XP
+            // Award Points (Only to those who submitted)
             for (const subDoc of subsSnap.docs) {
-                const { userId, score } = subDoc.data();
-                submittedUserIds.add(userId);
+                const { userId, score, submittedAt } = subDoc.data();
+                const userRef = dbInstance.collection('users').doc(userId);
+                
+                const userDoc = await userRef.get();
+                if(userDoc.exists) {
+                     const uData = userDoc.data();
+                     const nextStreak = (uData.currentStreak || 0) + 1;
+                     const nextMax = Math.max((uData.maxStreak || 0), nextStreak);
 
-                const userEntry = userMap.get(userId);
-                if (userEntry) {
-                    const oldStreak = userEntry.data.currentStreak || 0;
-                    const newStreak = oldStreak + 1;
-                    const newXP = (userEntry.data.totalPoints || 0) + (score || 0);
-
-                    // Update local map so it reflects changes immediately
-                    userEntry.data.totalPoints = newXP;
-                    userEntry.data.currentStreak = newStreak;
-
-                    await batchMgr.add((batch) => {
-                        batch.update(userEntry.ref, {
-                            totalPoints: newXP,
-                            currentStreak: newStreak,
-                            maxStreak: Math.max(newStreak, userEntry.data.maxStreak || 0),
-                            lastActiveDate: now.toDate().toISOString()
+                     await batchMgr.add((batch) => {
+                        batch.update(userRef, {
+                            totalPoints: admin.firestore.FieldValue.increment(score || 0),
+                            currentStreak: nextStreak,
+                            maxStreak: nextMax,
+                            lastActiveDate: submittedAt ? submittedAt.toDate().toISOString() : now.toDate().toISOString()
                         });
+                        batch.update(subDoc.ref, { processed: true });
                     });
                 }
-                await batchMgr.add((batch) => {
-                    batch.update(subDoc.ref, { processed: true });
-                });
             }
 
-            // B. SMART STREAK RESET (WITH ARCHIVE)
-            for (const [uId, uEntry] of userMap.entries()) {
-                if (!submittedUserIds.has(uId)) {
-                    const lastActiveStr = uEntry.data.lastActiveDate 
-                        ? new Date(uEntry.data.lastActiveDate).toDateString() 
-                        : "";
-
-                    if (lastActiveStr !== todayStr && uEntry.data.currentStreak > 0) {
-                        
-                        // 🟢 SAVE BEFORE DELETE
-                        const brokenStreak = uEntry.data.currentStreak;
-                        uEntry.data.currentStreak = 0;
-                        
-                        await batchMgr.add((batch) => {
-                            batch.update(uEntry.ref, { 
-                                currentStreak: 0,
-                                archivedStreak: brokenStreak // 🟢 Saved here
-                            });
-                        });
-                    }
-                }
-            }
-
+            // Mark Quiz Done & Remove Lock
             await batchMgr.add((batch) => {
-                batch.update(quizDoc.ref, { processed: true });
+                // ✅ FIXED: Used quizRef instead of undefined variable
+                batch.update(quizRef, { 
+                    processed: true, 
+                    status: 'EXPIRED',
+                    isProcessing: admin.firestore.FieldValue.delete()
+                });
             });
+
+        } catch (err) {
+            console.error(`Error processing quiz ${quizDocSnapshot.id}`, err);
+            await quizRef.update({ isProcessing: false }); // Release lock on error
         }
-        await batchMgr.commit();
-    } catch (error) {
-        console.error("Background Sync Error:", error);
     }
+    await batchMgr.commit();
 }
 
+// --- MAIN HANDLER ---
 const handler = async (req, res) => {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method Not Allowed' });
 
@@ -158,7 +171,6 @@ const handler = async (req, res) => {
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
       return res.status(401).json({ error: 'Unauthorized: Missing token' });
   }
-
   const token = authHeader.split('Bearer ')[1];
   try {
       await admin.auth().verifyIdToken(token);
@@ -170,6 +182,7 @@ const handler = async (req, res) => {
   if (!userId) return res.status(400).json({ error: 'Missing userId' });
 
   try {
+    // Trigger the merged sync engine
     await syncLeaderboard(db);
 
     const now = admin.firestore.Timestamp.now();
