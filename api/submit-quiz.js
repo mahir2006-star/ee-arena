@@ -1,3 +1,4 @@
+// pages/api/submit-quiz.js
 const admin = require('firebase-admin');
 const allowCors = require('./utils/cors');
 
@@ -36,6 +37,8 @@ const handler = async (req, res) => {
   try {
     const quizRef = db.collection('quizzes').doc(quizId);
     const subRef = db.collection('submissions').doc(`${quizId}_${userId}`);
+    // 🟢 1. ADD THIS: Reference to the User
+    const userRef = db.collection('users').doc(userId);
     
     const [quizDoc, subDoc] = await Promise.all([ quizRef.get(), subRef.get() ]);
 
@@ -55,13 +58,13 @@ const handler = async (req, res) => {
 
     const qSnap = await quizRef.collection('questions').get();
     
-    // Sort questions by ID to match 'get-quiz' order
     const sortedQuestions = qSnap.docs
         .map(doc => ({ id: doc.id, ...doc.data() }))
         .sort((a,b) => a.id.localeCompare(b.id));
 
     let serverScore = 0;
 
+    // --- GRADING LOGIC ---
     sortedQuestions.forEach((qData, index) => {
         const userAns = answers[index];
         if (userAns !== undefined && userAns !== null && userAns !== "") {
@@ -89,7 +92,11 @@ const handler = async (req, res) => {
         }
     });
 
-    await subRef.set({
+    // 🟢 2. CRITICAL CHANGE: USE BATCH
+    const batch = db.batch();
+
+    // Operation A: Save the Submission
+    batch.set(subRef, {
         userId: userId,
         email: userEmail || "Anonymous", 
         quizId: quizId,
@@ -99,6 +106,14 @@ const handler = async (req, res) => {
         processed: false,
         submittedAt: now
     }, { merge: true });
+
+    // Operation B: Mark User as Active Today (The Safety Net)
+    batch.update(userRef, {
+        lastActiveDate: now.toDate().toISOString()
+    });
+
+    // Commit both at once
+    await batch.commit();
 
     return res.status(200).json({ success: true, message: "Saved" });
 
