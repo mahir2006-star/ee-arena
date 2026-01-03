@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useTheme } from '../ThemeContext';
 import { auth } from '../firebase'; 
-import { isAdmin } from '../config'; 
+// import { isAdmin } from '../config'; 
 
 type QuizMode = 'TAKE' | 'REVIEW_RESTRICTED' | 'REVIEW_FULL';
 
@@ -27,8 +27,7 @@ export default function QuizPage() {
   
   const [mediaIndex, setMediaIndex] = useState(0);
   const [selectedLeft, setSelectedLeft] = useState<number | null>(null);
-  const [checkingAuth, setCheckingAuth] = useState(true);
-
+  
   // Slider Ref
   const sliderRef = useRef<HTMLDivElement>(null);
 
@@ -47,7 +46,6 @@ export default function QuizPage() {
       const unsubscribe = auth.onAuthStateChanged((user) => {
         if (!user) {
           navigate('/login');
-          setCheckingAuth(false);
         }
       });
       return () => unsubscribe();
@@ -61,15 +59,13 @@ export default function QuizPage() {
       
       try {
         const start = Date.now();
-        
-        // 🔒 SECURITY FIX: Get Token
         const token = await user.getIdToken();
 
         const res = await fetch('/api/get-quiz', {
             method: 'POST',
             headers: { 
                 'Content-Type': 'application/json',
-                'Authorization': `Bearer ${token}` // <--- Header Added
+                'Authorization': `Bearer ${token}` 
             },
             body: JSON.stringify({ 
                 quizId, 
@@ -81,7 +77,6 @@ export default function QuizPage() {
         
         const data = await res.json();
         
-        // Ensure at least 500ms loading state for smoothness
         const elapsed = Date.now() - start;
         if (elapsed < 500) await new Promise(r => setTimeout(r, 500 - elapsed));
         
@@ -120,7 +115,7 @@ export default function QuizPage() {
     }
   }, [loading, mode, quizId]);
 
-  // 4. AUTO-SAVE TO LOCAL STORAGE
+  // 4. AUTO-SAVE
   useEffect(() => {
     if (mode === 'TAKE' && Object.keys(answers).length > 0) {
       localStorage.setItem(`quiz_backup_${quizId}`, JSON.stringify(answers));
@@ -152,14 +147,13 @@ export default function QuizPage() {
     setLoading(true);
 
     try {
-        // 🔒 SECURITY FIX: Get Token
         const token = await user.getIdToken();
 
         const res = await fetch('/api/submit-quiz', {
             method: 'POST',
             headers: { 
                 'Content-Type': 'application/json',
-                'Authorization': `Bearer ${token}` // <--- Header Added
+                'Authorization': `Bearer ${token}`
             },
             body: JSON.stringify({
                 quizId,
@@ -197,36 +191,27 @@ export default function QuizPage() {
       setSelectedLeft(null);
   };
 
-  // ✅ HELPER: Optimize Cloudinary Images
   const getOptimizedUrl = (url: string) => {
     if (!url) return "";
-    if (url.includes('.pdf')) return url; // Don't touch PDFs
-    
-    // Inject optimization params after '/upload/'
-    // w_800: Resize width to 800px (good for laptop/mobile)
-    // f_auto: Convert to WebP (smaller file size)
-    // q_auto: Intelligent compression (human eye can't see diff)
-    return url.replace('/upload/', '/upload/w_1600,f_auto,q_auto/');
+    if (url.includes('.pdf')) return url;
+    if (url.includes('/upload/') && !url.includes('/upload/w_')) {
+        return url.replace('/upload/', '/upload/w_1600,f_auto,q_auto/');
+    }
+    return url;
   };
 
   const q = questions[currentQ];
 
-  // ✅ HELPER: Get Badge Info
   const getPointsBadge = () => {
     const maxPoints = Number(q.points) || 1;
-
-    // 1. LIVE MODE: Just show potential points
     if (mode === 'TAKE' || mode === 'REVIEW_RESTRICTED') {
         return {
             text: `${maxPoints} Points`,
             className: "bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-800"
         };
     }
-
-    // 2. EXPIRED MODE: Calculate Obtained Score
     let earned = 0;
     const userAns = answers[currentQ];
-
     if (userAns !== undefined && userAns !== null && userAns !== "") {
         if (q.type === 'MCQ') {
             if (Number(userAns) === Number(q.correctIndex)) earned = maxPoints;
@@ -243,7 +228,6 @@ export default function QuizPage() {
             if (allCorrect) earned = maxPoints;
         }
     }
-
     const isCorrect = earned === maxPoints;
     return {
         text: `${earned} / ${maxPoints} Points`,
@@ -253,7 +237,6 @@ export default function QuizPage() {
     };
   };
   
-  // SKELETON LOADER UI
   if (loading) return (
     <div className="min-h-screen bg-gray-50 dark:bg-slate-900 font-sans flex flex-col transition-colors duration-500">
         <header className="px-6 py-4 flex justify-between items-center border-b border-gray-200 dark:border-slate-800 bg-white dark:bg-slate-900">
@@ -278,12 +261,6 @@ export default function QuizPage() {
                 </div>
             </div>
         </main>
-        <div className="fixed bottom-0 left-0 w-full bg-white dark:bg-slate-900 border-t border-gray-200 dark:border-slate-800 p-4">
-             <div className="max-w-4xl mx-auto flex justify-between">
-                 <div className="h-10 w-24 bg-gray-200 dark:bg-slate-800 rounded-xl animate-pulse"></div>
-                 <div className="h-10 w-24 bg-gray-200 dark:bg-slate-800 rounded-xl animate-pulse"></div>
-             </div>
-        </div>
     </div>
   );
 
@@ -296,7 +273,6 @@ export default function QuizPage() {
 
   return (
     <div className="min-h-screen bg-gray-50 dark:bg-slate-900 transition-colors duration-500 font-sans flex flex-col">
-      {/* HEADER */}
       <header className={`px-6 py-4 flex justify-between items-center border-b sticky top-0 z-20 ${
           mode === 'TAKE' ? 'bg-white dark:bg-slate-800 border-gray-200 dark:border-slate-700' :
           mode === 'REVIEW_RESTRICTED' ? 'bg-amber-50 dark:bg-amber-900/20 border-amber-200' :
@@ -314,7 +290,6 @@ export default function QuizPage() {
         </div>
         
         <div className="flex items-center gap-6">
-          {/* Score Logic */}
           {mode === 'REVIEW_FULL' && (
              <div className="flex flex-col items-end">
                 <span className="text-[10px] uppercase font-bold text-slate-400">Score</span>
@@ -340,7 +315,6 @@ export default function QuizPage() {
         </div>
       </header>
 
-      {/* MAIN CONTENT */}
       <main className="flex-grow flex flex-col items-center justify-start pt-10 p-6 overflow-y-auto">
         <div className="w-full max-w-4xl mb-20">
             <div className="w-full h-1 bg-gray-200 dark:bg-slate-800 rounded-full mb-8">
@@ -349,7 +323,6 @@ export default function QuizPage() {
 
             <div className="bg-white dark:bg-slate-800 p-8 rounded-3xl shadow-xl border border-gray-100 dark:border-slate-700 relative overflow-hidden">
                 
-                {/* Review Mode Banner */}
                 {mode === 'REVIEW_RESTRICTED' && (
                     <div className="mb-4 p-3 bg-amber-50 border border-amber-200 rounded-xl text-amber-800 text-sm flex items-center justify-center font-bold">
                         🔒 Results hidden until mission expires.
@@ -358,6 +331,12 @@ export default function QuizPage() {
 
                 {hasMedia && (
                     <div className="mb-8 relative group mt-4 h-[400px] w-full bg-gray-100 dark:bg-slate-900 rounded-xl overflow-hidden flex items-center justify-center border border-slate-200 dark:border-slate-700">
+                        {/* 🟢 NEW: OPEN IN NEW TAB BUTTON */}
+                        <a href={currentMediaUrl} target="_blank" rel="noreferrer" 
+                           className="absolute top-4 right-4 z-20 bg-black/60 hover:bg-black/80 text-white text-xs font-bold px-3 py-1.5 rounded-full backdrop-blur-sm transition flex items-center gap-1 shadow-lg border border-white/20">
+                            <span>Open Original ↗</span>
+                        </a>
+
                         {isPDF(currentMediaUrl) ? <iframe src={currentMediaUrl} className="w-full h-full" /> : <img src={getOptimizedUrl(currentMediaUrl)} className="w-full h-full object-contain" />}
                         {q.media.length > 1 && (
                             <>
@@ -376,7 +355,6 @@ export default function QuizPage() {
                     </div>
                 )}
 
-                {/* ✅ DYNAMIC POINTS BADGE */}
                 <div className="mb-2">
                     <span className={`inline-block px-2 py-1 rounded text-xs font-bold border ${pointBadge.className}`}>
                         {pointBadge.text}
@@ -387,7 +365,6 @@ export default function QuizPage() {
                     <span className="text-cyan-500 mr-2">Q{currentQ + 1}.</span> {q.text}
                 </h2>
 
-                {/* 1. MCQ RENDERER */}
                 {(!q.type || q.type === 'MCQ') && (
                     <div className="grid gap-3">
                         {q.options?.map((opt: string, idx: number) => {
@@ -434,11 +411,9 @@ export default function QuizPage() {
                     </div>
                 )}
 
-                {/* 2. MATCH RENDERER */}
                 {q.type === 'MATCH' && (
                     <div className="flex flex-col gap-6">
                         <div className="grid grid-cols-2 gap-4 md:gap-12">
-                            {/* LEFT COLUMN */}
                             <div className="flex flex-col gap-3">
                                 <h4 className="text-xs font-bold text-slate-400 uppercase text-center tracking-widest mb-2">Column A</h4>
                                 {q.matchPairs?.map((pair: any, idx: number) => {
@@ -467,13 +442,10 @@ export default function QuizPage() {
                                 })}
                             </div>
 
-                            {/* RIGHT COLUMN */}
                             <div className="flex flex-col gap-3">
                                 <h4 className="text-xs font-bold text-slate-400 uppercase text-center tracking-widest mb-2">Column B</h4>
                                 {q.matchPairs?.map((pair: any, idx: number) => {
-                                    // The backend has already scrambled 'pair.right' for TAKE mode
                                     const rightVal = pair.right;
-                                    
                                     const currentMatches = (answers[currentQ] as Record<string, string>) || {};
                                     const isUsed = Object.values(currentMatches).includes(rightVal);
                                     const isLinkedToSelection = selectedLeft !== null && currentMatches[selectedLeft] === rightVal;
@@ -500,7 +472,6 @@ export default function QuizPage() {
                             </div>
                         </div>
 
-                        {/* REVIEW MODE: SHOW CORRECT ANSWER */}
                         {mode === 'REVIEW_FULL' && (
                              <div className="mt-4 p-5 bg-green-50 dark:bg-green-900/10 border border-green-200 dark:border-green-800 rounded-xl">
                                 <h4 className="font-bold text-green-800 dark:text-green-300 mb-3 flex items-center gap-2">
@@ -518,7 +489,6 @@ export default function QuizPage() {
                              </div>
                         )}
                         
-                        {/* USER SELECTIONS REVIEW */}
                         {mode !== 'TAKE' && (
                             <div className="mt-2 p-4 bg-gray-50 dark:bg-slate-800 border border-gray-200 dark:border-slate-700 rounded-xl">
                                 <h4 className="font-bold text-slate-500 text-xs uppercase mb-3">Your Matches</h4>
@@ -540,7 +510,6 @@ export default function QuizPage() {
                     </div>
                 )}
 
-                {/* 3. FIB RENDERER */}
                 {q.type === 'FIB' && (
                     <div>
                         <input type="text" placeholder={mode === 'TAKE' ? "Type answer..." : "No Answer"} 
@@ -555,7 +524,6 @@ export default function QuizPage() {
                     </div>
                 )}
 
-                {/* SOLUTION SLIDER */}
                 {mode === 'REVIEW_FULL' && q.solutionMedia && q.solutionMedia.length > 0 && (
                   <div className="mt-10 pt-8 border-t-2 border-dashed border-slate-100 dark:border-slate-700">
                     <div className="flex justify-between items-end mb-6">
@@ -579,7 +547,6 @@ export default function QuizPage() {
                       <div ref={sliderRef} className="flex gap-4 overflow-x-auto snap-x snap-mandatory scrollbar-hide pb-4 px-2 scroll-smooth">
                         {q.solutionMedia.map((url: string, index: number) => {
                           const isFilePDF = isPDF(url);
-                          // Apply optimization for solution images as well
                           const optimizedUrl = isFilePDF ? url : getOptimizedUrl(url);
 
                           return (
@@ -609,7 +576,6 @@ export default function QuizPage() {
         </div>
       </main>
       
-      {/* Footer Nav */}
       <div className="fixed bottom-0 left-0 w-full bg-white/80 dark:bg-slate-900/80 backdrop-blur-md border-t border-gray-200 dark:border-slate-800 p-4 z-30">
         <div className="max-w-4xl mx-auto flex justify-between">
             <button onClick={() => setCurrentQ(Math.max(0, currentQ - 1))} disabled={currentQ === 0} className="px-6 py-3 rounded-xl font-bold text-slate-500 hover:bg-gray-100 dark:hover:bg-slate-800 disabled:opacity-30">Previous</button>
