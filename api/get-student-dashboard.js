@@ -35,29 +35,39 @@ class BatchManager {
 }
 
 // --- SYNC ENGINE (Merged Here) ---
+// --- SYNC ENGINE (Date-Based Reset Only) ---
 async function syncLeaderboard(dbInstance) {
     const now = admin.firestore.Timestamp.now();
+    const currentDate = new Date(); // Javascript Date object for day comparison
     const batchMgr = new BatchManager(dbInstance);
 
     // ---------------------------------------------------------
-    // PART 1: DAILY RESET (Lazy Execution / Pseudo-Cron)
+    // PART 1: DAILY RESET (Fixed: Date-Based instead of 24h Timer)
     // ---------------------------------------------------------
     const sysRef = dbInstance.collection('system').doc('daily_scheduler');
     
     await dbInstance.runTransaction(async (t) => {
         const sysDoc = await t.get(sysRef);
-        let lastRunMillis = 0;
-        if (sysDoc.exists) {
-            lastRunMillis = sysDoc.data().lastRun?.toMillis() || 0;
+        let lastRunDate = null;
+        
+        if (sysDoc.exists && sysDoc.data().lastRun) {
+            lastRunDate = sysDoc.data().lastRun.toDate();
         }
 
-        const twentyFourHours = 24 * 60 * 60 * 1000;
-        // If run recently, SKIP this part
-        if (now.toMillis() - lastRunMillis < twentyFourHours) {
-            return; 
-        }
+        // --- CHANGE START: Check Calendar Date instead of 24h timer ---
+        if (lastRunDate) {
+            const isSameDay = 
+                lastRunDate.getDate() === currentDate.getDate() &&
+                lastRunDate.getMonth() === currentDate.getMonth() &&
+                lastRunDate.getFullYear() === currentDate.getFullYear();
 
-        // Mark as run IMMEDIATELY so other requests don't try
+            if (isSameDay) {
+                return; // Already ran today, stop.
+            }
+        }
+        // --- CHANGE END ---
+
+        // Mark as run IMMEDIATELY for today
         t.set(sysRef, { lastRun: now }, { merge: true });
 
         // Calculate "Yesterday Midnight"
@@ -66,7 +76,7 @@ async function syncLeaderboard(dbInstance) {
         yesterday.setHours(0, 0, 0, 0);
 
         // Find users who missed a full day
-        // Note: We run this query outside the transaction lock for performance
+        // Users active BEFORE "Yesterday 00:00:00" missed the entirety of yesterday
         const staleUsersSnap = await dbInstance.collection('users')
             .where('currentStreak', '>', 0)
             .where('lastActiveDate', '<', yesterday.toISOString()) 
@@ -77,19 +87,21 @@ async function syncLeaderboard(dbInstance) {
             let count = 0;
             staleUsersSnap.docs.forEach(doc => {
                 const data = doc.data();
+                
+                // STANDARD RESET LOGIC (No automatic shield usage)
                 resetBatch.update(doc.ref, {
                     currentStreak: 0,
                     archivedStreak: data.currentStreak
                 });
+                
                 count++;
-                // In production, if count > 400, commit and create new batch
             });
-            await resetBatch.commit();
+            if (count > 0) await resetBatch.commit();
         }
     });
 
     // ---------------------------------------------------------
-    // PART 2: PROCESS EXPIRED QUIZZES
+    // PART 2: PROCESS EXPIRED QUIZZES (Unchanged)
     // ---------------------------------------------------------
     const BUFFER_MINUTES = 10;
     const processingCutoff = admin.firestore.Timestamp.fromMillis(now.toMillis() - (BUFFER_MINUTES * 60 * 1000));
@@ -110,7 +122,6 @@ async function syncLeaderboard(dbInstance) {
             const freshDoc = await t.get(quizRef);
             if (!freshDoc.exists) return false;
             const data = freshDoc.data();
-            // If processed or currently processing, skip
             if (data.processed === true || data.isProcessing === true) return false;
             t.update(quizRef, { isProcessing: true });
             return true;
@@ -122,18 +133,18 @@ async function syncLeaderboard(dbInstance) {
             const quizId = quizDocSnapshot.id;
             const subsSnap = await dbInstance.collection('submissions').where('quizId', '==', quizId).get();
 
-            // Award Points (Only to those who submitted)
+            // Award Points
             for (const subDoc of subsSnap.docs) {
                 const { userId, score, submittedAt } = subDoc.data();
                 const userRef = dbInstance.collection('users').doc(userId);
                 
                 const userDoc = await userRef.get();
                 if(userDoc.exists) {
-                     const uData = userDoc.data();
-                     const nextStreak = (uData.currentStreak || 0) + 1;
-                     const nextMax = Math.max((uData.maxStreak || 0), nextStreak);
+                      const uData = userDoc.data();
+                      const nextStreak = (uData.currentStreak || 0) + 1;
+                      const nextMax = Math.max((uData.maxStreak || 0), nextStreak);
 
-                     await batchMgr.add((batch) => {
+                      await batchMgr.add((batch) => {
                         batch.update(userRef, {
                             totalPoints: admin.firestore.FieldValue.increment(score || 0),
                             currentStreak: nextStreak,
@@ -145,9 +156,8 @@ async function syncLeaderboard(dbInstance) {
                 }
             }
 
-            // Mark Quiz Done & Remove Lock
+            // Mark Quiz Done
             await batchMgr.add((batch) => {
-                // ✅ FIXED: Used quizRef instead of undefined variable
                 batch.update(quizRef, { 
                     processed: true, 
                     status: 'EXPIRED',
@@ -157,7 +167,7 @@ async function syncLeaderboard(dbInstance) {
 
         } catch (err) {
             console.error(`Error processing quiz ${quizDocSnapshot.id}`, err);
-            await quizRef.update({ isProcessing: false }); // Release lock on error
+            await quizRef.update({ isProcessing: false }); 
         }
     }
     await batchMgr.commit();
