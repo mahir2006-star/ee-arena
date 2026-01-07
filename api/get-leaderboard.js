@@ -31,7 +31,7 @@ const handler = async (req, res) => {
     const leaderboardSnap = await db.collection('users')
       .orderBy('totalPoints', 'desc')
       .orderBy('maxStreak', 'desc')
-      .limit(50)
+      .limit(10)
       .get();
 
     let currentRank = 1;
