@@ -259,7 +259,7 @@ export default function AdminDashboard() {
     if (submissions.length === 0) return { avg: 0, max: 0, min: 0, total: 0 };
     const scores = submissions.map(s => s.score);
     const sum = scores.reduce((a, b) => a + b, 0);
-    return { avg: Math.round(sum / scores.length), max: Math.max(...scores), min: Math.min(...scores), total: scores.length };
+    return { avg: (sum / scores.length).toFixed(2) , max: Math.max(...scores), min: Math.min(...scores), total: scores.length };
   };
 
   const getPerformanceData = () => submissions.map(sub => ({ name: sub.email?.split('@')[0] || 'User', score: sub.score })).slice(0, 20);
