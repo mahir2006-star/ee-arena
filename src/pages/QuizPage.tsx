@@ -141,6 +141,32 @@ export default function QuizPage() {
   // 6. SUBMIT
   const handleSubmit = async (auto = false) => {
     if (mode !== 'TAKE') return;
+    
+    // --- NEW LOGIC START ---
+    const hasAttempted = Object.keys(answers).length > 0;
+
+    // If triggered by timer (auto = true)
+    if (auto) {
+        if (!hasAttempted) {
+            // Timer expired and nothing attempted: Remove backup and exit to student page.
+            localStorage.removeItem(`quiz_backup_${quizId}`);
+            alert("Time Expired. No questions were attempted. Returning to dashboard.");
+            navigate('/student');
+            return;
+        }
+        // If hasAttempted is true, we proceed to submit below.
+    } 
+    // If triggered manually by button (auto = false)
+    else {
+        if (!hasAttempted) {
+            // Manual click and nothing attempted: Block submission.
+            setLoading(false); 
+            alert("Action Required: You must attempt at least one question before submitting.");
+            return;
+        }
+    }
+    // --- NEW LOGIC END ---
+
     const user = auth.currentUser;
     if (!user) return;
 

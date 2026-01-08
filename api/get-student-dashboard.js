@@ -192,8 +192,13 @@ const handler = async (req, res) => {
   if (!userId) return res.status(400).json({ error: 'Missing userId' });
 
   try {
-    // Trigger the merged sync engine
-    await syncLeaderboard(db);
+    // 🟢 CRITICAL FIX: Wrapped in try/catch to prevent mass login crashes
+    // If db is locked by another student running sync, we just skip it and load dashboard.
+    try {
+        await syncLeaderboard(db);
+    } catch (syncError) {
+        console.warn("Background sync skipped due to contention:", syncError.message);
+    }
 
     const now = admin.firestore.Timestamp.now();
 

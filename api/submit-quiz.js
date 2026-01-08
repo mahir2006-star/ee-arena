@@ -34,6 +34,12 @@ const handler = async (req, res) => {
     return res.status(400).json({ error: 'Missing required fields' });
   }
 
+  // 🔴 SERVER SIDE VALIDATION
+  // Reject submission if answers object is empty (prevents manual submission exploits)
+  if (Object.keys(answers).length === 0) {
+    return res.status(400).json({ error: 'At least one question must be attempted to submit.' });
+  }
+
   try {
     const quizRef = db.collection('quizzes').doc(quizId);
     const subRef = db.collection('submissions').doc(`${quizId}_${userId}`);
