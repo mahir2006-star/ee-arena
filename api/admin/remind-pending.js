@@ -1,6 +1,6 @@
 const nodemailer = require('nodemailer');
 const admin = require('firebase-admin');
-const allowCors = require('../utils/cors'); // ✅ Import CORS wrapper
+const allowCors = require('../utils/cors'); // Adjust path if needed
 
 // 🔒 1. DEFINE ALLOWED ADMINS
 const ALLOWED_ADMINS = JSON.parse(process.env.ALLOWED_ADMINS || "[]");
@@ -34,7 +34,6 @@ const transporter = nodemailer.createTransport({
 });
 
 const handler = async (req, res) => {
-  // CORS check is handled by allowCors wrapper now, but method check stays
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method Not Allowed' });
   }
@@ -60,15 +59,19 @@ const handler = async (req, res) => {
 
     // --- LOGIC START ---
 
-    // A. Fetch Users and Submissions
+    // A. Fetch All Users
     const usersSnap = await db.collection('users').get();
     
+    // B. Fetch ONLY COMPLETED Submissions
+    // 🟢 CHANGE: Now we filter specifically for 'COMPLETED' status.
+    // This ensures that students who are stuck in 'IN_PROGRESS' still get the reminder.
     const submissionsSnap = await db.collection('submissions')
       .where('quizId', '==', quizId)
+      .where('status', '==', 'COMPLETED') 
       .select('userId') 
       .get();
 
-    // B. Calculate "Pending" Emails
+    // C. Calculate "Pending" Emails
     const doneUserIds = new Set();
     submissionsSnap.forEach(doc => doneUserIds.add(doc.data().userId));
 
@@ -85,7 +88,7 @@ const handler = async (req, res) => {
       return res.status(200).json({ message: "Everyone has finished! 🎉" });
     }
 
-    // C. SEND EMAIL IN BATCHES
+    // D. SEND EMAIL IN BATCHES
     const CHUNK_SIZE = 50;
     for (let i = 0; i < pendingEmails.length; i += CHUNK_SIZE) {
         const chunk = pendingEmails.slice(i, i + CHUNK_SIZE);
@@ -98,7 +101,7 @@ const handler = async (req, res) => {
             <div style="font-family: sans-serif; padding: 20px; border: 1px solid #ddd; border-radius: 10px;">
               <h2 style="color: #d32f2f;">⚠️ Action Required</h2>
               <p>Cadet,</p>
-              <p>You have not attempted the active quiz yet.</p>
+              <p>You have not completed the active quiz yet.</p>
               <p><strong>Login now to maintain your streak!</strong></p>
               <br>
               <a href="https://ee-arena.vercel.app" style="background-color: #000; color: #fff; padding: 10px 20px; text-decoration: none; border-radius: 5px;">Open Dashboard</a>
@@ -120,5 +123,4 @@ const handler = async (req, res) => {
   }
 };
 
-// ✅ WRAP WITH CORS UTILITY
 module.exports = allowCors(handler);

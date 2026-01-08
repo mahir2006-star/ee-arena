@@ -27,6 +27,7 @@ interface Submission {
   email?: string;
   score: number;
   submittedAt: any;
+  status: string; // 🟢 Added status field
   answers: Record<string, any> | any[];
 }
 
@@ -93,7 +94,6 @@ export default function AdminDashboard() {
     if (!user) return;
     try {
       const token = await user.getIdToken();
-      // ✅ KEPT SEPARATE (As requested)
       const res = await fetch('/api/admin/get-dashboard-data', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
@@ -112,7 +112,6 @@ export default function AdminDashboard() {
     setActionLoading(true);
     try {
         const token = await user?.getIdToken();
-        // ✅ KEPT SEPARATE
         const res = await fetch('/api/admin/reset-leaderboard', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
@@ -130,7 +129,6 @@ export default function AdminDashboard() {
     setActionLoading(true);
     try {
         const token = await user?.getIdToken();
-        // ✅ KEPT SEPARATE
         const res = await fetch('/api/admin/send-reminder', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
@@ -148,7 +146,6 @@ export default function AdminDashboard() {
     setActionLoading(true);
     try {
         const token = await user?.getIdToken();
-        // ✅ KEPT SEPARATE
         const res = await fetch('/api/admin/remind-pending', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
@@ -170,7 +167,6 @@ export default function AdminDashboard() {
       
       try {
           const token = await user.getIdToken();
-          // 🟢 UPDATED: Use quiz-ops (DELETE) since you deleted 'delete-quiz.js'
           await fetch('/api/admin/quiz-ops', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
@@ -193,12 +189,10 @@ export default function AdminDashboard() {
       const token = await user.getIdToken();
       
       const [subRes, qRes] = await Promise.all([
-          // ✅ KEPT SEPARATE: get-submissions
           fetch('/api/admin/get-submissions', {
               method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
               body: JSON.stringify({ userId: user.uid, quizId: quiz.id })
           }),
-          // 🟢 UPDATED: quiz-ops (GET_DETAILS) since you merged 'get-quiz-details.js'
           fetch('/api/admin/quiz-ops', { 
               method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
               body: JSON.stringify({ 
@@ -216,14 +210,19 @@ export default function AdminDashboard() {
         const enriched = (subData.submissions || []).map((sub: any) => ({
           ...sub, email: sub.email || "Missing in DB" 
         }));
-        setSubmissions(enriched.sort((a: Submission, b: Submission) => b.score - a.score));
+
+        // 🟢 FILTER: Only show users who ACTUALLY submitted
+        // This removes the 'IN_PROGRESS' rows from your table
+        const completedOnly = enriched.filter((sub: any) => sub.status === 'COMPLETED');
+
+        setSubmissions(completedOnly.sort((a: Submission, b: Submission) => b.score - a.score));
       }
       if (qRes.ok) setQuizQuestions(qData.questions || []);
     } catch (e) { console.error(e); }
     finally { setLoading(false); }
   };
 
-  // --- RENDER HELPERS (Unchanged) ---
+  // --- RENDER HELPERS ---
   const renderStatusBadge = (quiz: QuizMeta) => {
     const s = quiz.status;
     let styles = "bg-slate-100 text-slate-500 border-slate-200";
