@@ -28,9 +28,16 @@ const handler = async (req, res) => {
   const quizData = quizDoc.data();
   const subRef = db.collection('submissions').doc(`${quizId}_${userId}`);
   const subDoc = await subRef.get();
-  const now = admin.firestore.Timestamp.now();
-  const isExpired = now.toMillis() > quizData.expiryDate.toMillis();
   
+  const now = admin.firestore.Timestamp.now();
+  const nowMillis = now.toMillis();
+  const expiryMillis = quizData.expiryDate.toMillis();
+  const isExpired = nowMillis > expiryMillis;
+  
+  // 🟢 1. CALCULATE HARD DEADLINE GAP (in seconds)
+  // This is the absolute maximum time anyone can have right now
+  const secondsToExpiry = (expiryMillis - nowMillis) / 1000;
+
   let mode = 'TAKE';
   let timeLeft = 0;
   let savedAnswers = {};
@@ -48,21 +55,30 @@ const handler = async (req, res) => {
               const startedAt = subData.startedAt.toDate();
               const durationSec = (quizData.duration || 15) * 60;
               const elapsedSec = (new Date() - startedAt) / 1000;
-              timeLeft = Math.max(0, durationSec - elapsedSec);
+              
+              // 🟢 2. RETURNING USER LOGIC
+              // Calculate normal remaining time
+              const normalTimeLeft = durationSec - elapsedSec;
+              // Clamp: Take the SMALLER of (Normal Time) vs (Time to Deadline)
+              timeLeft = Math.max(0, Math.min(normalTimeLeft, secondsToExpiry));
           }
       }
   } else {
       if (isExpired) mode = 'REVIEW_FULL';
       else {
           mode = 'TAKE';
-          timeLeft = (quizData.duration || 15) * 60;
+          
+          // 🟢 3. NEW USER LOGIC
+          const fullDurationSec = (quizData.duration || 15) * 60;
+          // Clamp: Take the SMALLER of (Full Duration) vs (Time to Deadline)
+          timeLeft = Math.max(0, Math.min(fullDurationSec, secondsToExpiry));
+
           await subRef.set({ userId, quizId, startedAt: now, status: 'IN_PROGRESS', score: 0 });
       }
   }
 
   const qSnap = await db.collection('quizzes').doc(quizId).collection('questions').get();
   
-  // 🟢 FIX: Sort by Index (Primary) -> ID (Secondary)
   const rawQuestions = qSnap.docs
       .map(doc => ({ id: doc.id, ...doc.data() }))
       .sort((a,b) => (a.index ?? 0) - (b.index ?? 0) || a.id.localeCompare(b.id, undefined, {numeric: true}));
