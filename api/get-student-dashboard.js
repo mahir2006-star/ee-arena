@@ -42,6 +42,7 @@ async function syncLeaderboard(dbInstance) {
 
     const sysRef = dbInstance.collection('system').doc('daily_scheduler');
     
+    // 1. DAILY STREAK RESET LOGIC
     await dbInstance.runTransaction(async (t) => {
         const sysDoc = await t.get(sysRef);
         let lastRunDate = null;
@@ -85,6 +86,7 @@ async function syncLeaderboard(dbInstance) {
         }
     });
 
+    // 2. QUIZ PROCESSING LOGIC
     const BUFFER_MINUTES = 10;
     const processingCutoff = admin.firestore.Timestamp.fromMillis(now.toMillis() - (BUFFER_MINUTES * 60 * 1000));
 
@@ -115,23 +117,38 @@ async function syncLeaderboard(dbInstance) {
             const subsSnap = await dbInstance.collection('submissions').where('quizId', '==', quizId).get();
 
             for (const subDoc of subsSnap.docs) {
-                const { userId, score, submittedAt } = subDoc.data();
+                // 🟢 CRITICAL FIX: Destructure 'status'
+                const { userId, score, submittedAt, status } = subDoc.data();
                 const userRef = dbInstance.collection('users').doc(userId);
                 const userDoc = await userRef.get();
-                if(userDoc.exists) {
-                      const uData = userDoc.data();
-                      const nextStreak = (uData.currentStreak || 0) + 1;
-                      const nextMax = Math.max((uData.maxStreak || 0), nextStreak);
 
-                      await batchMgr.add((batch) => {
-                        batch.update(userRef, {
-                            totalPoints: admin.firestore.FieldValue.increment(score || 0),
-                            currentStreak: nextStreak,
-                            maxStreak: nextMax,
-                            lastActiveDate: submittedAt ? submittedAt.toDate().toISOString() : now.toDate().toISOString()
+                if(userDoc.exists) {
+                      // 🟢 LOGIC BRANCH: Only reward COMPLETED submissions
+                      if (status === 'COMPLETED') {
+                          const uData = userDoc.data();
+                          const nextStreak = (uData.currentStreak || 0) + 1;
+                          const nextMax = Math.max((uData.maxStreak || 0), nextStreak);
+
+                          await batchMgr.add((batch) => {
+                            batch.update(userRef, {
+                                totalPoints: admin.firestore.FieldValue.increment(score || 0),
+                                currentStreak: nextStreak,
+                                maxStreak: nextMax,
+                                // Safe Date Update
+                                lastActiveDate: submittedAt ? submittedAt.toDate().toISOString() : now.toDate().toISOString()
+                            });
+                            batch.update(subDoc.ref, { processed: true });
                         });
-                        batch.update(subDoc.ref, { processed: true });
-                    });
+                      } else {
+                          // 🔴 ABANDONED ATTEMPT: Do not touch User Streak/Points.
+                          // Just mark the submission as processed/expired so we ignore it next time.
+                          await batchMgr.add((batch) => {
+                             batch.update(subDoc.ref, { 
+                                 processed: true, 
+                                 status: 'EXPIRED' // Explicitly fail them
+                             });
+                          });
+                      }
                 }
             }
 
@@ -170,7 +187,6 @@ const handler = async (req, res) => {
   if (!userId) return res.status(400).json({ error: 'Missing userId' });
 
   try {
-    // 🟢 CRITICAL FIX: Wrapped in try/catch to prevent crashes
     try {
         await syncLeaderboard(db);
     } catch (syncError) {
