@@ -34,16 +34,12 @@ class BatchManager {
     }
 }
 
-// --- SYNC ENGINE (Merged Here) ---
-// --- SYNC ENGINE (Date-Based Reset Only) ---
+// --- SYNC ENGINE ---
 async function syncLeaderboard(dbInstance) {
     const now = admin.firestore.Timestamp.now();
-    const currentDate = new Date(); // Javascript Date object for day comparison
+    const currentDate = new Date(); 
     const batchMgr = new BatchManager(dbInstance);
 
-    // ---------------------------------------------------------
-    // PART 1: DAILY RESET (Fixed: Date-Based instead of 24h Timer)
-    // ---------------------------------------------------------
     const sysRef = dbInstance.collection('system').doc('daily_scheduler');
     
     await dbInstance.runTransaction(async (t) => {
@@ -54,29 +50,21 @@ async function syncLeaderboard(dbInstance) {
             lastRunDate = sysDoc.data().lastRun.toDate();
         }
 
-        // --- CHANGE START: Check Calendar Date instead of 24h timer ---
         if (lastRunDate) {
             const isSameDay = 
                 lastRunDate.getDate() === currentDate.getDate() &&
                 lastRunDate.getMonth() === currentDate.getMonth() &&
                 lastRunDate.getFullYear() === currentDate.getFullYear();
 
-            if (isSameDay) {
-                return; // Already ran today, stop.
-            }
+            if (isSameDay) return; 
         }
-        // --- CHANGE END ---
 
-        // Mark as run IMMEDIATELY for today
         t.set(sysRef, { lastRun: now }, { merge: true });
 
-        // Calculate "Yesterday Midnight"
         const yesterday = new Date();
         yesterday.setDate(yesterday.getDate() - 1);
         yesterday.setHours(0, 0, 0, 0);
 
-        // Find users who missed a full day
-        // Users active BEFORE "Yesterday 00:00:00" missed the entirety of yesterday
         const staleUsersSnap = await dbInstance.collection('users')
             .where('currentStreak', '>', 0)
             .where('lastActiveDate', '<', yesterday.toISOString()) 
@@ -87,22 +75,16 @@ async function syncLeaderboard(dbInstance) {
             let count = 0;
             staleUsersSnap.docs.forEach(doc => {
                 const data = doc.data();
-                
-                // STANDARD RESET LOGIC (No automatic shield usage)
                 resetBatch.update(doc.ref, {
                     currentStreak: 0,
                     archivedStreak: data.currentStreak
                 });
-                
                 count++;
             });
             if (count > 0) await resetBatch.commit();
         }
     });
 
-    // ---------------------------------------------------------
-    // PART 2: PROCESS EXPIRED QUIZZES (Unchanged)
-    // ---------------------------------------------------------
     const BUFFER_MINUTES = 10;
     const processingCutoff = admin.firestore.Timestamp.fromMillis(now.toMillis() - (BUFFER_MINUTES * 60 * 1000));
 
@@ -117,7 +99,6 @@ async function syncLeaderboard(dbInstance) {
     for (const quizDocSnapshot of staleQuizzes.docs) {
         const quizRef = quizDocSnapshot.ref;
 
-        // 🔒 LOCKING MECHANISM
         const isLockAcquired = await dbInstance.runTransaction(async (t) => {
             const freshDoc = await t.get(quizRef);
             if (!freshDoc.exists) return false;
@@ -133,11 +114,9 @@ async function syncLeaderboard(dbInstance) {
             const quizId = quizDocSnapshot.id;
             const subsSnap = await dbInstance.collection('submissions').where('quizId', '==', quizId).get();
 
-            // Award Points
             for (const subDoc of subsSnap.docs) {
                 const { userId, score, submittedAt } = subDoc.data();
                 const userRef = dbInstance.collection('users').doc(userId);
-                
                 const userDoc = await userRef.get();
                 if(userDoc.exists) {
                       const uData = userDoc.data();
@@ -156,7 +135,6 @@ async function syncLeaderboard(dbInstance) {
                 }
             }
 
-            // Mark Quiz Done
             await batchMgr.add((batch) => {
                 batch.update(quizRef, { 
                     processed: true, 
@@ -192,8 +170,7 @@ const handler = async (req, res) => {
   if (!userId) return res.status(400).json({ error: 'Missing userId' });
 
   try {
-    // 🟢 CRITICAL FIX: Wrapped in try/catch to prevent mass login crashes
-    // If db is locked by another student running sync, we just skip it and load dashboard.
+    // 🟢 CRITICAL FIX: Wrapped in try/catch to prevent crashes
     try {
         await syncLeaderboard(db);
     } catch (syncError) {

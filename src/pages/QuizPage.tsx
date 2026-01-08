@@ -2,7 +2,6 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useTheme } from '../ThemeContext';
 import { auth } from '../firebase'; 
-// import { isAdmin } from '../config'; 
 
 type QuizMode = 'TAKE' | 'REVIEW_RESTRICTED' | 'REVIEW_FULL';
 
@@ -18,6 +17,7 @@ export default function QuizPage() {
   // Progress State
   const [currentQ, setCurrentQ] = useState(0);
   const [timeLeft, setTimeLeft] = useState<number>(0);
+  const [endTime, setEndTime] = useState<number | null>(null); // 🟢 NEW: Robust Timer
   const [answers, setAnswers] = useState<{[key: string]: any}>({}); 
   const [mode, setMode] = useState<QuizMode>('TAKE');
   
@@ -28,7 +28,6 @@ export default function QuizPage() {
   const [mediaIndex, setMediaIndex] = useState(0);
   const [selectedLeft, setSelectedLeft] = useState<number | null>(null);
   
-  // Slider Ref
   const sliderRef = useRef<HTMLDivElement>(null);
 
   const scrollSlider = (direction: 'left' | 'right') => {
@@ -41,17 +40,13 @@ export default function QuizPage() {
     }
   };
 
-  // 1. AUTH CHECK
   useEffect(() => {
       const unsubscribe = auth.onAuthStateChanged((user) => {
-        if (!user) {
-          navigate('/login');
-        }
+        if (!user) navigate('/login');
       });
       return () => unsubscribe();
     }, [navigate]);
 
-  // 2. INIT & DATA FETCHING
   useEffect(() => {
     const init = async () => {
       const user = auth.currentUser;
@@ -67,28 +62,30 @@ export default function QuizPage() {
                 'Content-Type': 'application/json',
                 'Authorization': `Bearer ${token}` 
             },
-            body: JSON.stringify({ 
-                quizId, 
-                userId: user.uid 
-            })
+            body: JSON.stringify({ quizId, userId: user.uid })
         });
 
         if (!res.ok) throw new Error("Failed to load quiz");
         
         const data = await res.json();
-        
         const elapsed = Date.now() - start;
         if (elapsed < 500) await new Promise(r => setTimeout(r, 500 - elapsed));
         
         setQuestions(data.questions);
         setMode(data.mode as QuizMode);
-        setTimeLeft(data.timeLeft);
+        
+        // 🟢 FIX 1: Robust Timer Calculation
+        if (data.mode === 'TAKE') {
+            const serverSeconds = data.timeLeft || 0;
+            setTimeLeft(serverSeconds);
+            setEndTime(Date.now() + (serverSeconds * 1000));
+        } else {
+            setTimeLeft(0);
+        }
         
         if (data.savedAnswers) setAnswers(data.savedAnswers);
-        
         setScore(data.score);
         setTotalPoints(data.totalPoints || 0);
-
         setLoading(false);
 
       } catch (err) {
@@ -100,81 +97,69 @@ export default function QuizPage() {
     init();
   }, [quizId, navigate]);
 
-  // 3. RESTORE FROM LOCAL STORAGE
+  // 🟢 FIX 2: Secure Storage using User ID
   useEffect(() => {
-    if (!loading && mode === 'TAKE') {
-      const localBackup = localStorage.getItem(`quiz_backup_${quizId}`);
+    const user = auth.currentUser;
+    if (!loading && mode === 'TAKE' && user) {
+      const localBackup = localStorage.getItem(`quiz_backup_${user.uid}_${quizId}`);
       if (localBackup) {
         try {
           const parsed = JSON.parse(localBackup);
           setAnswers(prev => ({ ...prev, ...parsed }));
-        } catch (e) {
-          console.error("Failed to restore backup", e);
-        }
+        } catch (e) { console.error(e); }
       }
     }
   }, [loading, mode, quizId]);
 
-  // 4. AUTO-SAVE
   useEffect(() => {
-    if (mode === 'TAKE' && Object.keys(answers).length > 0) {
-      localStorage.setItem(`quiz_backup_${quizId}`, JSON.stringify(answers));
+    const user = auth.currentUser;
+    if (mode === 'TAKE' && Object.keys(answers).length > 0 && user) {
+      localStorage.setItem(`quiz_backup_${user.uid}_${quizId}`, JSON.stringify(answers));
     }
   }, [answers, mode, quizId]);
 
-  // 5. LOCAL TIMER
+  // 🟢 FIX 3: Timer Loop dependent on Absolute End Time
   useEffect(() => {
-    if (loading || mode !== 'TAKE' || timeLeft <= 0) return;
+    if (loading || mode !== 'TAKE' || !endTime) return;
     const timer = setInterval(() => {
-        setTimeLeft(prev => {
-            if (prev <= 1) {
-                clearInterval(timer);
-                handleSubmit(true); 
-                return 0;
-            }
-            return prev - 1;
-        });
+        const now = Date.now();
+        const diff = Math.ceil((endTime - now) / 1000);
+        if (diff <= 0) {
+            clearInterval(timer);
+            setTimeLeft(0);
+            handleSubmit(true); 
+        } else {
+            setTimeLeft(diff);
+        }
     }, 1000);
     return () => clearInterval(timer);
-  }, [loading, mode, timeLeft]);
+  }, [loading, mode, endTime]);
 
-  // 6. SUBMIT
   const handleSubmit = async (auto = false) => {
     if (mode !== 'TAKE') return;
-    
-    // --- NEW LOGIC START ---
+    const user = auth.currentUser;
+    if (!user) return;
+
     const hasAttempted = Object.keys(answers).length > 0;
 
-    // If triggered by timer (auto = true)
     if (auto) {
         if (!hasAttempted) {
-            // Timer expired and nothing attempted: Remove backup and exit to student page.
-            localStorage.removeItem(`quiz_backup_${quizId}`);
+            localStorage.removeItem(`quiz_backup_${user.uid}_${quizId}`);
             alert("Time Expired. No questions were attempted. Returning to dashboard.");
             navigate('/student');
             return;
         }
-        // If hasAttempted is true, we proceed to submit below.
-    } 
-    // If triggered manually by button (auto = false)
-    else {
+    } else {
         if (!hasAttempted) {
-            // Manual click and nothing attempted: Block submission.
-            setLoading(false); 
             alert("Action Required: You must attempt at least one question before submitting.");
             return;
         }
     }
-    // --- NEW LOGIC END ---
-
-    const user = auth.currentUser;
-    if (!user) return;
 
     setLoading(true);
 
     try {
         const token = await user.getIdToken();
-
         const res = await fetch('/api/submit-quiz', {
             method: 'POST',
             headers: { 
@@ -192,8 +177,8 @@ export default function QuizPage() {
         const result = await res.json();
         
         if (res.ok) {
-            localStorage.removeItem(`quiz_backup_${quizId}`);
-            alert(auto ? "Time Expired. Mission Data Saved." : "Mission Data Encrypted and Saved. Results will be declassified after the deadline.");
+            localStorage.removeItem(`quiz_backup_${user.uid}_${quizId}`);
+            alert(auto ? "Time Expired. Mission Data Saved." : "Mission Data Encrypted and Saved.");
             navigate('/student');
         } else {
             throw new Error(result.error);
@@ -263,33 +248,7 @@ export default function QuizPage() {
     };
   };
   
-  if (loading) return (
-    <div className="min-h-screen bg-gray-50 dark:bg-slate-900 font-sans flex flex-col transition-colors duration-500">
-        <header className="px-6 py-4 flex justify-between items-center border-b border-gray-200 dark:border-slate-800 bg-white dark:bg-slate-900">
-            <div className="flex gap-4">
-                <div className="h-6 w-24 bg-gray-200 dark:bg-slate-800 rounded animate-pulse"></div>
-                <div className="h-6 w-16 bg-gray-200 dark:bg-slate-800 rounded animate-pulse"></div>
-            </div>
-            <div className="h-8 w-20 bg-gray-200 dark:bg-slate-800 rounded animate-pulse"></div>
-        </header>
-        <main className="flex-grow flex flex-col items-center justify-start pt-10 p-6">
-            <div className="w-full max-w-4xl">
-                <div className="w-full h-1 bg-gray-200 dark:bg-slate-800 rounded-full mb-8 overflow-hidden">
-                    <div className="h-full w-1/3 bg-gray-300 dark:bg-slate-700 animate-pulse"></div>
-                </div>
-                <div className="bg-white dark:bg-slate-900 p-8 rounded-3xl shadow-xl border border-gray-100 dark:border-slate-800">
-                    <div className="h-8 w-3/4 bg-gray-200 dark:bg-slate-800 rounded mb-8 animate-pulse"></div>
-                    <div className="space-y-4">
-                        {[1, 2, 3, 4].map(i => (
-                            <div key={i} className="h-16 w-full bg-gray-100 dark:bg-slate-800 rounded-xl animate-pulse"></div>
-                        ))}
-                    </div>
-                </div>
-            </div>
-        </main>
-    </div>
-  );
-
+  if (loading) return <div className="min-h-screen bg-slate-900 flex items-center justify-center text-white">Loading Mission...</div>;
   if (!q) return null;
 
   const isPDF = (url: string) => url?.toLowerCase().includes('.pdf');
@@ -297,6 +256,8 @@ export default function QuizPage() {
   const currentMediaUrl = hasMedia ? q.media[mediaIndex] : null;
   const pointBadge = getPointsBadge(); 
 
+  // ... (Rest of your Render JSX remains exactly the same) ...
+  // Paste your original JSX return block here.
   return (
     <div className="min-h-screen bg-gray-50 dark:bg-slate-900 transition-colors duration-500 font-sans flex flex-col">
       <header className={`px-6 py-4 flex justify-between items-center border-b sticky top-0 z-20 ${

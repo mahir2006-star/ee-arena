@@ -1,4 +1,3 @@
-// pages/api/submit-quiz.js
 const admin = require('firebase-admin');
 const allowCors = require('./utils/cors');
 
@@ -35,7 +34,6 @@ const handler = async (req, res) => {
   }
 
   // 🔴 SERVER SIDE VALIDATION
-  // Reject submission if answers object is empty (prevents manual submission exploits)
   if (Object.keys(answers).length === 0) {
     return res.status(400).json({ error: 'At least one question must be attempted to submit.' });
   }
@@ -43,7 +41,6 @@ const handler = async (req, res) => {
   try {
     const quizRef = db.collection('quizzes').doc(quizId);
     const subRef = db.collection('submissions').doc(`${quizId}_${userId}`);
-    // 🟢 1. ADD THIS: Reference to the User
     const userRef = db.collection('users').doc(userId);
     
     const [quizDoc, subDoc] = await Promise.all([ quizRef.get(), subRef.get() ]);
@@ -64,9 +61,11 @@ const handler = async (req, res) => {
 
     const qSnap = await quizRef.collection('questions').get();
     
+    // 🟢 CRITICAL FIX: Sort by Index (Primary) -> ID (Secondary)
+    // Matches the Frontend order exactly.
     const sortedQuestions = qSnap.docs
         .map(doc => ({ id: doc.id, ...doc.data() }))
-        .sort((a,b) => a.id.localeCompare(b.id));
+        .sort((a,b) => (a.index ?? 0) - (b.index ?? 0) || a.id.localeCompare(b.id, undefined, {numeric: true}));
 
     let serverScore = 0;
 
@@ -98,7 +97,7 @@ const handler = async (req, res) => {
         }
     });
 
-    // 🟢 2. CRITICAL CHANGE: USE BATCH
+    // 🟢 CRITICAL CHANGE: USE BATCH
     const batch = db.batch();
 
     // Operation A: Save the Submission
