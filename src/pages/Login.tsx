@@ -172,6 +172,13 @@ export default function Login() {
               {isRegistering ? 'Login' : 'Create Account'}
             </button>
           </p>
+          {/* 🟢 NEW: Contact Support Footer */}
+          <div className="mt-12 pt-6 border-t border-gray-100 dark:border-slate-800 text-center">
+            <p className="text-[10px] text-slate-400 uppercase tracking-widest font-bold mb-1">Technical Support</p>
+            <a href="mailto:aswaaiitp23@iitk.ac.in" className="text-xs font-mono text-slate-500 dark:text-slate-400 hover:text-cyan-600 dark:hover:text-cyan-400 transition-colors">
+              aswaaiitp23@iitk.ac.in
+            </a>
+          </div>
         </div>
       </div>
     </div>

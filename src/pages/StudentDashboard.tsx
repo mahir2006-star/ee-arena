@@ -392,7 +392,13 @@ export default function StudentDashboard() {
            )}
         </div>
       </main>
-
+      {/* 🟢 NEW: Dashboard Footer */}
+      <footer className="py-8 text-center border-t border-gray-200 dark:border-slate-800 mt-auto bg-white/50 dark:bg-slate-900/50 backdrop-blur-sm">
+        <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Technical Support</p>
+        <a href="mailto:aswaaiitp23@iitk.ac.in" className="text-xs font-mono text-slate-500 hover:text-purple-600 dark:text-slate-400 dark:hover:text-purple-400 transition-colors">
+          aswaaiitp23@iitk.ac.in
+        </a>
+      </footer>
       <LeaderboardOverlay 
         isOpen={showLeaderboard} 
         onClose={() => setShowLeaderboard(false)} 
