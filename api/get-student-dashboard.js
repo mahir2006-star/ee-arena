@@ -37,38 +37,63 @@ class BatchManager {
 // --- SYNC ENGINE ---
 async function syncLeaderboard(dbInstance) {
     const now = admin.firestore.Timestamp.now();
-    const currentDate = new Date(); 
+    // Use standard JS Date for calculations (initialized to server time)
+    const nowJS = new Date(); 
     const batchMgr = new BatchManager(dbInstance);
 
     const sysRef = dbInstance.collection('system').doc('daily_scheduler');
     
-    // 1. DAILY STREAK RESET LOGIC
+    // 🟢 1. DAILY STREAK RESET LOGIC (IST ENFORCED)
+    // We calculate "Now" and "Yesterday" based on India Time (UTC+5:30)
+    const IST_OFFSET = 5.5 * 60 * 60 * 1000;
+    
+    // Create a "Virtual" Date object shifted to IST
+    const nowIST = new Date(nowJS.getTime() + IST_OFFSET);
+    // e.g., "2026-01-10"
+    const todayDateStringIST = nowIST.toISOString().split('T')[0];
+
     await dbInstance.runTransaction(async (t) => {
         const sysDoc = await t.get(sysRef);
-        let lastRunDate = null;
+        let lastRunDateStringIST = "";
         
         if (sysDoc.exists && sysDoc.data().lastRun) {
-            lastRunDate = sysDoc.data().lastRun.toDate();
+            // Convert stored UTC timestamp to IST String for comparison
+            const lastRunUTC = sysDoc.data().lastRun.toDate();
+            const lastRunIST = new Date(lastRunUTC.getTime() + IST_OFFSET);
+            lastRunDateStringIST = lastRunIST.toISOString().split('T')[0];
         }
 
-        if (lastRunDate) {
-            const isSameDay = 
-                lastRunDate.getDate() === currentDate.getDate() &&
-                lastRunDate.getMonth() === currentDate.getMonth() &&
-                lastRunDate.getFullYear() === currentDate.getFullYear();
-
-            if (isSameDay) return; 
+        // CHECK: If we already ran today (in India), stop.
+        if (lastRunDateStringIST === todayDateStringIST) {
+            return; 
         }
 
+        // UPDATE: Mark as run (Store actual UTC timestamp)
         t.set(sysRef, { lastRun: now }, { merge: true });
 
-        const yesterday = new Date();
-        yesterday.setDate(yesterday.getDate() - 1);
-        yesterday.setHours(0, 0, 0, 0);
+        // --- CALCULATE CUTOFF TIME ---
+        // Logic: If Today is Saturday, Yesterday was Friday.
+        // We need to find users whose last activity was BEFORE Friday 00:00 AM (IST).
+        
+        // 1. Get "Today Midnight" in IST
+        // We use UTC methods on the shifted date to get clean 00:00:00 components
+        const todayMidnightIST_Millis = Date.UTC(
+            nowIST.getUTCFullYear(), 
+            nowIST.getUTCMonth(), 
+            nowIST.getUTCDate()
+        );
 
+        // 2. Subtract 24 hours to get "Yesterday Midnight IST"
+        const yesterdayMidnightIST_Millis = todayMidnightIST_Millis - (24 * 60 * 60 * 1000);
+
+        // 3. Convert back to Real UTC for the Database Query
+        // (Subtract the offset we added earlier to return to physics time)
+        const queryCutoffDate = new Date(yesterdayMidnightIST_Millis - IST_OFFSET);
+
+        // QUERY: Find users active BEFORE yesterday started
         const staleUsersSnap = await dbInstance.collection('users')
             .where('currentStreak', '>', 0)
-            .where('lastActiveDate', '<', yesterday.toISOString()) 
+            .where('lastActiveDate', '<', queryCutoffDate.toISOString()) 
             .get();
 
         if (!staleUsersSnap.empty) {
@@ -86,7 +111,7 @@ async function syncLeaderboard(dbInstance) {
         }
     });
 
-    // 2. QUIZ PROCESSING LOGIC
+    // 2. QUIZ PROCESSING LOGIC (UNCHANGED - Uses Physics Time)
     const BUFFER_MINUTES = 10;
     const processingCutoff = admin.firestore.Timestamp.fromMillis(now.toMillis() - (BUFFER_MINUTES * 60 * 1000));
 
@@ -117,13 +142,11 @@ async function syncLeaderboard(dbInstance) {
             const subsSnap = await dbInstance.collection('submissions').where('quizId', '==', quizId).get();
 
             for (const subDoc of subsSnap.docs) {
-                // 🟢 CRITICAL FIX: Destructure 'status'
                 const { userId, score, submittedAt, status } = subDoc.data();
                 const userRef = dbInstance.collection('users').doc(userId);
                 const userDoc = await userRef.get();
 
                 if(userDoc.exists) {
-                      // 🟢 LOGIC BRANCH: Only reward COMPLETED submissions
                       if (status === 'COMPLETED') {
                           const uData = userDoc.data();
                           const nextStreak = (uData.currentStreak || 0) + 1;
@@ -134,18 +157,15 @@ async function syncLeaderboard(dbInstance) {
                                 totalPoints: admin.firestore.FieldValue.increment(score || 0),
                                 currentStreak: nextStreak,
                                 maxStreak: nextMax,
-                                // Safe Date Update
                                 lastActiveDate: submittedAt ? submittedAt.toDate().toISOString() : now.toDate().toISOString()
                             });
                             batch.update(subDoc.ref, { processed: true });
                         });
                       } else {
-                          // 🔴 ABANDONED ATTEMPT: Do not touch User Streak/Points.
-                          // Just mark the submission as processed/expired so we ignore it next time.
                           await batchMgr.add((batch) => {
                              batch.update(subDoc.ref, { 
                                  processed: true, 
-                                 status: 'EXPIRED' // Explicitly fail them
+                                 status: 'EXPIRED' 
                              });
                           });
                       }
