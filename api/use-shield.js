@@ -71,8 +71,7 @@ const handler = async (req, res) => {
         streakShields: currentShields - 1,
         currentStreak: archivedStreak,
         maxStreak: Math.max(archivedStreak, data.maxStreak || 0),
-        archivedStreak: 0,
-        lastActiveDate: now.toISOString() // Save actual Server Time
+        archivedStreak: 0
       });
     });
 
