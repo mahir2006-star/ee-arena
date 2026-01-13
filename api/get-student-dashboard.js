@@ -34,84 +34,67 @@ class BatchManager {
     }
 }
 
-// --- SYNC ENGINE ---
+// --- SYNC ENGINE (OPTIMIZED FOR 210 USERS) ---
 async function syncLeaderboard(dbInstance) {
     const now = admin.firestore.Timestamp.now();
-    // Use standard JS Date for calculations (initialized to server time)
     const nowJS = new Date(); 
     const batchMgr = new BatchManager(dbInstance);
 
     const sysRef = dbInstance.collection('system').doc('daily_scheduler');
     
-    // 🟢 1. DAILY STREAK RESET LOGIC (IST ENFORCED)
-    // We calculate "Now" and "Yesterday" based on India Time (UTC+5:30)
+    // 1. DAILY STREAK RESET LOGIC (IST ENFORCED)
     const IST_OFFSET = 5.5 * 60 * 60 * 1000;
-    
-    // Create a "Virtual" Date object shifted to IST
     const nowIST = new Date(nowJS.getTime() + IST_OFFSET);
-    // e.g., "2026-01-10"
     const todayDateStringIST = nowIST.toISOString().split('T')[0];
 
-    await dbInstance.runTransaction(async (t) => {
-        const sysDoc = await t.get(sysRef);
-        let lastRunDateStringIST = "";
-        
-        if (sysDoc.exists && sysDoc.data().lastRun) {
-            // Convert stored UTC timestamp to IST String for comparison
-            const lastRunUTC = sysDoc.data().lastRun.toDate();
-            const lastRunIST = new Date(lastRunUTC.getTime() + IST_OFFSET);
-            lastRunDateStringIST = lastRunIST.toISOString().split('T')[0];
+    // Read-Before-Lock Optimization
+    const sysDocSnap = await sysRef.get();
+    let shouldRunDailySync = true;
+    if (sysDocSnap.exists && sysDocSnap.data().lastRun) {
+        const lastRunUTC = sysDocSnap.data().lastRun.toDate();
+        const lastRunIST = new Date(lastRunUTC.getTime() + IST_OFFSET);
+        if (lastRunIST.toISOString().split('T')[0] === todayDateStringIST) {
+            shouldRunDailySync = false;
         }
+    }
 
-        // CHECK: If we already ran today (in India), stop.
-        if (lastRunDateStringIST === todayDateStringIST) {
-            return; 
-        }
+    if (shouldRunDailySync) {
+        try {
+            await dbInstance.runTransaction(async (t) => {
+                const sysDoc = await t.get(sysRef);
+                let lastRunDateStringIST = "";
+                if (sysDoc.exists && sysDoc.data().lastRun) {
+                    const lastRunUTC = sysDoc.data().lastRun.toDate();
+                    const lastRunIST = new Date(lastRunUTC.getTime() + IST_OFFSET);
+                    lastRunDateStringIST = lastRunIST.toISOString().split('T')[0];
+                }
+                if (lastRunDateStringIST === todayDateStringIST) return;
 
-        // UPDATE: Mark as run (Store actual UTC timestamp)
-        t.set(sysRef, { lastRun: now }, { merge: true });
+                t.set(sysRef, { lastRun: now }, { merge: true });
 
-        // --- CALCULATE CUTOFF TIME ---
-        // Logic: If Today is Saturday, Yesterday was Friday.
-        // We need to find users whose last activity was BEFORE Friday 00:00 AM (IST).
-        
-        // 1. Get "Today Midnight" in IST
-        // We use UTC methods on the shifted date to get clean 00:00:00 components
-        const todayMidnightIST_Millis = Date.UTC(
-            nowIST.getUTCFullYear(), 
-            nowIST.getUTCMonth(), 
-            nowIST.getUTCDate()
-        );
+                const todayMidnightIST_Millis = Date.UTC(nowIST.getUTCFullYear(), nowIST.getUTCMonth(), nowIST.getUTCDate());
+                const yesterdayMidnightIST_Millis = todayMidnightIST_Millis - (24 * 60 * 60 * 1000);
+                const queryCutoffDate = new Date(yesterdayMidnightIST_Millis - IST_OFFSET);
 
-        // 2. Subtract 24 hours to get "Yesterday Midnight IST"
-        const yesterdayMidnightIST_Millis = todayMidnightIST_Millis - (24 * 60 * 60 * 1000);
+                const staleUsersSnap = await dbInstance.collection('users')
+                    .where('currentStreak', '>', 0)
+                    .where('lastActiveDate', '<', queryCutoffDate.toISOString()) 
+                    .get();
 
-        // 3. Convert back to Real UTC for the Database Query
-        // (Subtract the offset we added earlier to return to physics time)
-        const queryCutoffDate = new Date(yesterdayMidnightIST_Millis - IST_OFFSET);
-
-        // QUERY: Find users active BEFORE yesterday started
-        const staleUsersSnap = await dbInstance.collection('users')
-            .where('currentStreak', '>', 0)
-            .where('lastActiveDate', '<', queryCutoffDate.toISOString()) 
-            .get();
-
-        if (!staleUsersSnap.empty) {
-            const resetBatch = dbInstance.batch();
-            let count = 0;
-            staleUsersSnap.docs.forEach(doc => {
-                const data = doc.data();
-                resetBatch.update(doc.ref, {
-                    currentStreak: 0,
-                    archivedStreak: data.currentStreak
-                });
-                count++;
+                if (!staleUsersSnap.empty) {
+                    const resetBatch = dbInstance.batch();
+                    let count = 0;
+                    staleUsersSnap.docs.forEach(doc => {
+                        resetBatch.update(doc.ref, { currentStreak: 0, archivedStreak: doc.data().currentStreak });
+                        count++;
+                    });
+                    if (count > 0) await resetBatch.commit();
+                }
             });
-            if (count > 0) await resetBatch.commit();
-        }
-    });
+        } catch (e) { console.warn("Daily Sync Contention:", e.message); }
+    }
 
-    // 2. QUIZ PROCESSING LOGIC (UNCHANGED - Uses Physics Time)
+    // 2. QUIZ PROCESSING LOGIC (OPTIMIZED: Bulk Reads)
     const BUFFER_MINUTES = 10;
     const processingCutoff = admin.firestore.Timestamp.fromMillis(now.toMillis() - (BUFFER_MINUTES * 60 * 1000));
 
@@ -125,12 +108,10 @@ async function syncLeaderboard(dbInstance) {
 
     for (const quizDocSnapshot of staleQuizzes.docs) {
         const quizRef = quizDocSnapshot.ref;
-
+        
         const isLockAcquired = await dbInstance.runTransaction(async (t) => {
             const freshDoc = await t.get(quizRef);
-            if (!freshDoc.exists) return false;
-            const data = freshDoc.data();
-            if (data.processed === true || data.isProcessing === true) return false;
+            if (!freshDoc.exists || freshDoc.data().processed === true || freshDoc.data().isProcessing === true) return false;
             t.update(quizRef, { isProcessing: true });
             return true;
         });
@@ -141,19 +122,40 @@ async function syncLeaderboard(dbInstance) {
             const quizId = quizDocSnapshot.id;
             const subsSnap = await dbInstance.collection('submissions').where('quizId', '==', quizId).get();
 
+            if (subsSnap.empty) {
+                 await quizRef.update({ processed: true, status: 'EXPIRED', isProcessing: admin.firestore.FieldValue.delete() });
+                 continue;
+            }
+
+            // --- BULK FETCH OPTIMIZATION START ---
+            // This prevents "N+1" reads. We fetch all relevant users in one go.
+            const userIds = [...new Set(subsSnap.docs.map(doc => doc.data().userId))];
+            
+            // Firestore 'IN' query allows max 10, so we use getAll for exact IDs
+            const userRefs = userIds.map(uid => dbInstance.collection('users').doc(uid));
+            
+            // Safety check: getAll requires at least one ref
+            let userMap = new Map();
+            if (userRefs.length > 0) {
+                const userSnapshots = await dbInstance.getAll(...userRefs);
+                userSnapshots.forEach(snap => {
+                    if (snap.exists) userMap.set(snap.id, snap);
+                });
+            }
+            // --- BULK FETCH OPTIMIZATION END ---
+
             for (const subDoc of subsSnap.docs) {
                 const { userId, score, submittedAt, status } = subDoc.data();
-                const userRef = dbInstance.collection('users').doc(userId);
-                const userDoc = await userRef.get();
+                const userDoc = userMap.get(userId); // Instant lookup from memory
 
-                if(userDoc.exists) {
+                if(userDoc) {
                       if (status === 'COMPLETED') {
                           const uData = userDoc.data();
                           const nextStreak = (uData.currentStreak || 0) + 1;
                           const nextMax = Math.max((uData.maxStreak || 0), nextStreak);
 
                           await batchMgr.add((batch) => {
-                            batch.update(userRef, {
+                            batch.update(userDoc.ref, {
                                 totalPoints: admin.firestore.FieldValue.increment(score || 0),
                                 currentStreak: nextStreak,
                                 maxStreak: nextMax,
@@ -163,10 +165,7 @@ async function syncLeaderboard(dbInstance) {
                         });
                       } else {
                           await batchMgr.add((batch) => {
-                             batch.update(subDoc.ref, { 
-                                 processed: true, 
-                                 status: 'EXPIRED' 
-                             });
+                             batch.update(subDoc.ref, { processed: true, status: 'EXPIRED' });
                           });
                       }
                 }
@@ -215,9 +214,20 @@ const handler = async (req, res) => {
 
     const now = admin.firestore.Timestamp.now();
 
+    // 🟢 OPTIMIZED: Fetch ONLY 12 Quizzes and ONLY 20 Recent Submissions
     const [qSnap, sSnap, userDoc] = await Promise.all([
-      db.collection('quizzes').where('visibleAt', '<=', now).orderBy('visibleAt', 'desc').get(),
-      db.collection('submissions').where('userId', '==', userId).get(),
+      db.collection('quizzes')
+        .where('visibleAt', '<=', now)
+        .orderBy('visibleAt', 'desc')
+        .limit(12)
+        .get(),
+      
+      db.collection('submissions')
+        .where('userId', '==', userId)
+        .orderBy('submittedAt', 'desc')
+        .limit(20)
+        .get(),
+
       db.collection('users').doc(userId).get()
     ]);
 

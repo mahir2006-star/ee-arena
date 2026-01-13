@@ -33,7 +33,6 @@ const handler = async (req, res) => {
     return res.status(400).json({ error: 'Missing required fields' });
   }
 
-  // 🔴 SERVER SIDE VALIDATION
   if (Object.keys(answers).length === 0) {
     return res.status(400).json({ error: 'At least one question must be attempted to submit.' });
   }
@@ -61,8 +60,7 @@ const handler = async (req, res) => {
 
     const qSnap = await quizRef.collection('questions').get();
     
-    // 🟢 CRITICAL FIX: Sort by Index (Primary) -> ID (Secondary)
-    // Matches the Frontend order exactly.
+    // Sort logic must match Frontend exactly to align Answer Key
     const sortedQuestions = qSnap.docs
         .map(doc => ({ id: doc.id, ...doc.data() }))
         .sort((a,b) => (a.index ?? 0) - (b.index ?? 0) || a.id.localeCompare(b.id, undefined, {numeric: true}));
@@ -97,10 +95,9 @@ const handler = async (req, res) => {
         }
     });
 
-    // 🟢 CRITICAL CHANGE: USE BATCH
+    // BATCH UPDATE
     const batch = db.batch();
 
-    // Operation A: Save the Submission
     batch.set(subRef, {
         userId: userId,
         email: userEmail || "Anonymous", 
@@ -112,12 +109,10 @@ const handler = async (req, res) => {
         submittedAt: now
     }, { merge: true });
 
-    // Operation B: Mark User as Active Today (The Safety Net)
     batch.update(userRef, {
         lastActiveDate: now.toDate().toISOString()
     });
 
-    // Commit both at once
     await batch.commit();
 
     return res.status(200).json({ success: true, message: "Saved" });

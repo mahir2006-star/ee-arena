@@ -70,12 +70,11 @@ const handler = async (req, res) => {
             processed: false
         });
 
-        // Loop to save questions with Index
         questions.forEach((q, idx) => {
             const qRef = quizRef.collection('questions').doc(q.id);
             batch.set(qRef, {
                 id: q.id,
-                index: idx, // <--- SAVES ORDER
+                index: idx,
                 type: q.type,
                 text: q.text,
                 points: Number(q.points),
@@ -98,7 +97,6 @@ const handler = async (req, res) => {
         const quizRef = db.collection('quizzes').doc(quizId);
         const batchMgr = new BatchManager(db);
 
-        // Update Metadata
         await batchMgr.add((batch) => {
             batch.update(quizRef, {
                 title: meta.title,
@@ -110,12 +108,9 @@ const handler = async (req, res) => {
             });
         });
 
-        // 🟢 FIX: Use 'for' loop instead of 'forEach' to allow 'await'
         for (let idx = 0; idx < questions.length; idx++) {
             const q = questions[idx];
             const qRef = quizRef.collection('questions').doc(q.id);
-            
-            // This await works perfectly inside a standard for loop
             await batchMgr.add((batch) => {
                 batch.set(qRef, { ...q, points: Number(q.points), index: idx }, { merge: true });
             });
@@ -132,7 +127,6 @@ const handler = async (req, res) => {
                 let newScore = 0;
                 const userAnswers = subData.answers || {};
                 
-                // Calculate Score (Sync loop is fine here)
                 questions.forEach((q, idx) => {
                     const userAns = userAnswers[idx];
                     if (userAns !== undefined && userAns !== null && userAns !== "") {
@@ -141,7 +135,7 @@ const handler = async (req, res) => {
                         else if (q.type === 'MATCH') {
                              let allCorrect = true;
                              if(!userAns || typeof userAns !== 'object') allCorrect = false;
-                             else { q.matchPairs.forEach((pair, pIdx) => { if (String(userAns[pairIdx]).trim() !== String(pair.right).trim()) allCorrect = false; }); }
+                             else { q.matchPairs.forEach((pair, pIdx) => { if (String(userAns[pIdx]).trim() !== String(pair.right).trim()) allCorrect = false; }); }
                              if (allCorrect) newScore += Number(q.points);
                         }
                     }
@@ -170,8 +164,6 @@ const handler = async (req, res) => {
         if (!quizDoc.exists) return res.status(404).json({ error: "Quiz not found" });
 
         const qSnap = await db.collection('quizzes').doc(quizId).collection('questions').get();
-        
-        // Sort by Index
         const questions = qSnap.docs
             .map(doc => ({ id: doc.id, ...doc.data() }))
             .sort((a,b) => (a.index ?? 0) - (b.index ?? 0) || a.id.localeCompare(b.id));
