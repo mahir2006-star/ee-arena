@@ -32,7 +32,8 @@ export default function StudentDashboard() {
   
   const [user, setUser] = useState(auth.currentUser);
   const [quizzes, setQuizzes] = useState<Quiz[]>([]);
-  const [userSubmissions, setUserSubmissions] = useState<Record<string, number>>({});
+  // 🟢 CHANGED: Store status as well to distinguish IN_PROGRESS vs COMPLETED
+  const [userSubmissions, setUserSubmissions] = useState<Record<string, { score: number, status: string }>>({});
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState(false); 
   
@@ -93,16 +94,25 @@ export default function StudentDashboard() {
         setRank(data.rank || "N/A");
       }
 
-      const subsMap: Record<string, number> = {};
+      // 🟢 FIX 1: Map Score AND Status
+      const subsMap: Record<string, { score: number, status: string }> = {};
       data.submissions?.forEach((sub: any) => {
-        subsMap[sub.quizId] = sub.score || 0;
+        subsMap[sub.quizId] = { score: sub.score || 0, status: sub.status };
       });
 
+      // 🟢 FIX 2: Correct Status Logic
       const loadedQuizzes = data.quizzes.map((q: Quiz) => {
-        const isSubmitted = subsMap.hasOwnProperty(q.id);
+        const subData = subsMap[q.id];
         let finalStatus = q.status; 
-        if (isSubmitted) {
-          finalStatus = q.status === 'EXPIRED' ? 'EXPIRED' : 'COMPLETED';
+        
+        if (subData) {
+            if (subData.status === 'COMPLETED') {
+                finalStatus = q.status === 'EXPIRED' ? 'EXPIRED' : 'COMPLETED';
+            } else if (subData.status === 'IN_PROGRESS' && q.status === 'LIVE') {
+                finalStatus = 'RESUME'; // Active attempt
+            } else if (subData.status === 'IN_PROGRESS' && q.status === 'EXPIRED') {
+                finalStatus = 'EXPIRED'; // Ran out of time
+            }
         }
         return { ...q, status: finalStatus };
       });
@@ -348,16 +358,22 @@ export default function StudentDashboard() {
              </div>
            ) : (
              quizzes.map(q => {
-               const score = userSubmissions[q.id]; 
-               const hasScore = score !== undefined;
+               const subData = userSubmissions[q.id]; 
+               const hasScore = subData !== undefined;
+               const score = subData?.score || 0;
 
                return (
                  <div key={q.id} className="bg-white dark:bg-slate-900 rounded-3xl p-1 border border-gray-100 dark:border-slate-800 shadow-xl hover:shadow-2xl transition-all duration-300 flex flex-col h-full group relative overflow-hidden">
-                   <div className={`h-1.5 rounded-t-2xl w-full ${q.status === 'LIVE' ? 'bg-gradient-to-r from-blue-500 to-purple-500' : q.status === 'COMPLETED' ? 'bg-gradient-to-r from-emerald-400 to-emerald-600' : 'bg-slate-300 dark:bg-slate-700'}`}></div>
+                   <div className={`h-1.5 rounded-t-2xl w-full ${
+                       q.status === 'LIVE' || q.status === 'RESUME' ? 'bg-gradient-to-r from-blue-500 to-purple-500' : 
+                       q.status === 'COMPLETED' ? 'bg-gradient-to-r from-emerald-400 to-emerald-600' : 'bg-slate-300 dark:bg-slate-700'
+                   }`}></div>
                    <div className="p-6 flex flex-col flex-grow relative z-10">
                        <div className="flex justify-between items-start mb-4">
                           <span className="text-[10px] font-black tracking-widest text-slate-400 uppercase bg-slate-100 dark:bg-slate-800 px-2 py-1 rounded">{q.topic}</span>
                           {q.status === 'LIVE' && (<span className="flex h-2 w-2 relative"><span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75"></span><span className="relative inline-flex rounded-full h-2 w-2 bg-red-500"></span></span>)}
+                          {/* 🟢 FIX 3: Add Resume Indicator */}
+                          {q.status === 'RESUME' && <span className="text-lg animate-pulse">⏯</span>}
                           {q.status === 'COMPLETED' && <span className="text-lg">✅</span>}
                           {q.status === 'EXPIRED' && <span className="text-lg opacity-50">🔒</span>}
                        </div>
@@ -377,6 +393,10 @@ export default function StudentDashboard() {
                              <div className="text-[10px] text-red-500 font-bold text-center">Expires: {formatDate(q.expiryDate)}</div>
                              <button onClick={() => navigate(`/quiz/${q.id}`)} className="w-full py-3 bg-slate-900 dark:bg-white text-white dark:text-slate-900 rounded-xl font-bold text-sm hover:scale-[1.02] active:scale-95 transition shadow-lg flex items-center justify-center gap-2"><span>🚀</span> Initiate Mission</button>
                            </div>
+                         )}
+                         {/* 🟢 FIX 4: Add Resume Button */}
+                         {q.status === 'RESUME' && (
+                           <button onClick={() => navigate(`/quiz/${q.id}`)} className="w-full py-3 bg-orange-500 text-white rounded-xl font-bold text-sm hover:bg-orange-600 hover:scale-[1.02] active:scale-95 transition shadow-lg flex items-center justify-center gap-2"><span>⏯</span> Resume Mission</button>
                          )}
                          {q.status === 'COMPLETED' && (
                            <button onClick={() => navigate(`/quiz/${q.id}`)} className="w-full py-3 bg-emerald-50 dark:bg-emerald-900/20 text-emerald-600 dark:text-emerald-400 rounded-xl font-bold text-sm border border-emerald-100 dark:border-emerald-800/50 hover:bg-emerald-100 dark:hover:bg-emerald-900/30 transition">Review Intel (Pending)</button>
