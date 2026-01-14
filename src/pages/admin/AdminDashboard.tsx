@@ -140,41 +140,27 @@ export default function AdminDashboard() {
     finally { setActionLoading(false); }
   };
 
- const handleRemindPending = async (quizId: string) => {
-    if(!window.confirm("🔔 START AUTO-NUDGE SEQUENCE?\n\nThis will send emails in batches of 70 (Paginated) to respect limits.\n\n⚠️ DO NOT CLOSE THIS TAB until finished.")) return;
+const handleRemindPending = async (quizId: string) => {
+    if(!window.confirm("🔔 NUDGE PENDING STUDENTS?\n\nThis will send a single blast email to all students who haven't finished.")) return;
 
     setActionLoading(true);
-
-    // 🟢 Updated Loop with 'skip' logic
-    const sendBatch = async (currentSkip = 0) => {
-        try {
-            const token = await user?.getIdToken();
-            const res = await fetch('/api/admin/remind-pending', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-                // Pass the current skip value
-                body: JSON.stringify({ quizId, skip: currentSkip }) 
-            });
-            const data = await res.json();
-            
-            if(!res.ok) throw new Error(data.error);
-
-            if (data.done) {
-                alert(`✅ Sequence Complete! Last batch sent.`);
-                setActionLoading(false);
-            } else {
-                //console.log(`Batch sent (Offset ${currentSkip}). Sending next batch...`);
-                // Wait 2s to be gentle, then call with NEW skip value
-                setTimeout(() => sendBatch(data.nextSkip), 2000); 
-            }
-        } catch(e: any) { 
-            alert("❌ Sequence Error: " + e.message); 
-            setActionLoading(false); 
-        }
-    };
-
-    // Start at 0
-    sendBatch(0);
+    try {
+        const token = await user?.getIdToken();
+        const res = await fetch('/api/admin/remind-pending', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+            body: JSON.stringify({ quizId })
+        });
+        const data = await res.json();
+        
+        if(res.ok) alert(`✅ Success! Sent reminders to ${data.count} students.`);
+        else throw new Error(data.error);
+        
+    } catch(e: any) { 
+        alert("Error: " + e.message); 
+    } finally { 
+        setActionLoading(false); 
+    }
   };
 
   const deleteQuiz = async (id: string) => {

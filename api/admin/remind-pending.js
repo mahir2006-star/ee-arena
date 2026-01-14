@@ -17,15 +17,13 @@ if (!admin.apps.length) {
 const db = admin.firestore();
 const auth = admin.auth(); 
 
+// 🟢 GMAIL CONFIGURATION
 const transporter = nodemailer.createTransport({
-  host: "mmtp.iitk.ac.in",
-  port: 465,
-  secure: true, 
+  service: 'gmail',
   auth: {
-    user: process.env.IITK_USERNAME, 
-    pass: process.env.IITK_PASSWORD  
-  },
-  tls: { rejectUnauthorized: false }
+    user: process.env.IITK_USERNAME, // Gmail Address
+    pass: process.env.IITK_PASSWORD  // App Password
+  }
 });
 
 const handler = async (req, res) => {
@@ -38,42 +36,38 @@ const handler = async (req, res) => {
     const decodedToken = await auth.verifyIdToken(token);
     if (!ALLOWED_ADMINS.includes(decodedToken.email)) return res.status(403).json({ error: 'Unauthorized' });
 
-    // 🟢 1. GET SKIP PARAMETER
-    const { quizId, skip = 0 } = req.body; 
+    const { quizId } = req.body; 
     if (!quizId) return res.status(400).json({ error: "Missing quizId" });
 
+    // 1. FAST FETCH
     const [usersSnap, submissionsSnap] = await Promise.all([
         db.collection('users').get(),
-        db.collection('submissions').where('quizId', '==', quizId).where('status', '==', 'COMPLETED').select('userId').get()
+        db.collection('submissions')
+          .where('quizId', '==', quizId)
+          .where('status', '==', 'COMPLETED')
+          .select('userId')
+          .get()
     ]);
 
     const doneUserIds = new Set();
     submissionsSnap.forEach(doc => doneUserIds.add(doc.data().userId));
 
-    let pendingEmails = [];
+    const pendingEmails = [];
     usersSnap.forEach(doc => {
       const user = doc.data();
-      if (user.email && !doneUserIds.has(doc.id)) pendingEmails.push(user.email);
+      if (user.email && !doneUserIds.has(doc.id)) {
+        pendingEmails.push(user.email);
+      }
     });
 
-    // 🟢 2. SORT LIST (Crucial for consistent pagination)
-    pendingEmails.sort(); 
+    if (pendingEmails.length === 0) return res.status(200).json({ message: "Everyone has finished! 🎉" });
 
-    if (pendingEmails.length === 0) return res.status(200).json({ done: true, message: "Everyone has finished! 🎉" });
-
-    // 🟢 3. APPLY PAGINATION
-    // If skip is 0, we take 0-70. If skip is 70, we take 70-140.
-    const BATCH_SIZE = 70;
-    const safeBatch = pendingEmails.slice(skip, skip + BATCH_SIZE);
-    
-    // Check if we are actually done
-    if (safeBatch.length === 0) {
-        return res.status(200).json({ done: true, sentCount: 0 });
-    }
-
+    // 2. ONE-SHOT SEND
+    // Gmail allows 500/day. You have ~210. 
+    // Sending all at once takes <3 seconds.
     await transporter.sendMail({
-      from: `"Mission Control" <${process.env.IITK_USERNAME}@iitk.ac.in>`,
-      bcc: safeBatch, 
+      from: `"Mission Control" <${process.env.IITK_USERNAME}>`,
+      bcc: pendingEmails, 
       subject: "⚠️ Mission Incomplete: Quiz Pending",
       html: `
         <div style="font-family: sans-serif; padding: 20px; border: 1px solid #ddd; border-radius: 10px;">
@@ -87,13 +81,7 @@ const handler = async (req, res) => {
       `
     });
 
-    // 🟢 4. RETURN PROGRESS
-    res.status(200).json({ 
-        success: true, 
-        sentCount: safeBatch.length, 
-        done: (skip + BATCH_SIZE) >= pendingEmails.length,
-        nextSkip: skip + BATCH_SIZE // Tell frontend where to start next
-    });
+    res.status(200).json({ success: true, count: pendingEmails.length });
 
   } catch (error) {
     console.error("Email Error:", error);
