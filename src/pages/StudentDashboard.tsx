@@ -277,7 +277,7 @@ export default function StudentDashboard() {
                             stats.currentStreak > 0 || canRestore ? 'text-white/90' : 'text-slate-500'
                         }`}>
                             {canRestore 
-                                ? "You missed yesterday! Use a shield before attempting a quiz to repair ." 
+                                ? "You missed yesterday! Use a shield before attempting a quiz the same day to repair ." 
                                 : `Your personal best is ${stats.maxStreak} days.`}
                         </p>
                     </div>

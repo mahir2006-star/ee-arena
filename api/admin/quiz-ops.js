@@ -67,23 +67,18 @@ const handler = async (req, res) => {
             status: "LIVE",
             createdBy: uid,
             createdAt: admin.firestore.FieldValue.serverTimestamp(),
-            processed: false
+            processed: false,
+            archived: false 
         });
 
         questions.forEach((q, idx) => {
             const qRef = quizRef.collection('questions').doc(q.id);
             batch.set(qRef, {
-                id: q.id,
-                index: idx,
-                type: q.type,
-                text: q.text,
-                points: Number(q.points),
-                options: q.options || [],
-                correctIndex: q.correctIndex || 0,
-                correctAnswer: q.correctAnswer || "",
+                id: q.id, index: idx, type: q.type, text: q.text,
+                points: Number(q.points), options: q.options || [],
+                correctIndex: q.correctIndex || 0, correctAnswer: q.correctAnswer || "",
                 matchPairs: q.type === 'MATCH' ? q.matchPairs : [],
-                media: q.media || [],
-                solutionMedia: q.solutionMedia || []
+                media: q.media || [], solutionMedia: q.solutionMedia || []
             });
         });
 
@@ -97,6 +92,7 @@ const handler = async (req, res) => {
         const quizRef = db.collection('quizzes').doc(quizId);
         const batchMgr = new BatchManager(db);
 
+        // Update Metadata
         await batchMgr.add((batch) => {
             batch.update(quizRef, {
                 title: meta.title,
@@ -108,6 +104,7 @@ const handler = async (req, res) => {
             });
         });
 
+        // Update Questions
         for (let idx = 0; idx < questions.length; idx++) {
             const q = questions[idx];
             const qRef = quizRef.collection('questions').doc(q.id);
@@ -118,7 +115,12 @@ const handler = async (req, res) => {
 
         if (shouldRegrade) {
              const quizDoc = await quizRef.get();
-             const isAlreadyProcessed = quizDoc.exists && quizDoc.data().processed === true;
+             const quizData = quizDoc.data();
+             const isAlreadyProcessed = quizDoc.exists && quizData.processed === true;
+             
+             // 🟢 PROTECTION: If archived, we do NOT touch user points.
+             const isArchived = quizData.archived === true; 
+
              const subsSnap = await db.collection('submissions').where("quizId", "==", quizId).get();
              
              for (const subDoc of subsSnap.docs) {
@@ -141,13 +143,18 @@ const handler = async (req, res) => {
                     }
                 });
 
+                // 1. ALWAYS Update Submission (So student history is correct)
                 await batchMgr.add((batch) => { batch.update(subDoc.ref, { score: newScore }); });
                 
-                if (isAlreadyProcessed) {
+                // 2. CONDITIONALLY Update User
+                // Only if quiz is processed AND NOT ARCHIVED
+                if (isAlreadyProcessed && !isArchived) {
                     const scoreDiff = newScore - oldScore;
                     if (scoreDiff !== 0) {
                         const userRef = db.collection('users').doc(subData.userId);
-                        await batchMgr.add((batch) => { batch.update(userRef, { totalPoints: admin.firestore.FieldValue.increment(scoreDiff) }); });
+                        await batchMgr.add((batch) => { 
+                            batch.update(userRef, { totalPoints: admin.firestore.FieldValue.increment(scoreDiff) }); 
+                        });
                     }
                 }
              }

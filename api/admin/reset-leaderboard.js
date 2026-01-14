@@ -1,8 +1,6 @@
-// api/admin/reset-leaderboard.js
 const admin = require('firebase-admin');
-const allowCors = require('../utils/cors'); // Adjust path to ../../utils/cors
+const allowCors = require('../utils/cors'); 
 
-// 🔒 1. DEFINE ALLOWED ADMINS
 const ALLOWED_ADMINS = JSON.parse(process.env.ALLOWED_ADMINS || "[]");
 
 if (!admin.apps.length) {
@@ -10,17 +8,13 @@ if (!admin.apps.length) {
     credential: admin.credential.cert({
       projectId: process.env.FIREBASE_PROJECT_ID,
       clientEmail: process.env.FIREBASE_CLIENT_EMAIL,
-      privateKey: process.env.FIREBASE_PRIVATE_KEY 
-        ? process.env.FIREBASE_PRIVATE_KEY.replace(/\\n/g, '\n') 
-        : undefined,
+      privateKey: process.env.FIREBASE_PRIVATE_KEY.replace(/\\n/g, '\n'),
     }),
   });
 }
 
 const db = admin.firestore();
-const auth = admin.auth(); // Required for verification
 
-// --- HELPER CLASS ---
 class BatchManager {
     constructor(db) {
         this.db = db;
@@ -43,59 +37,51 @@ class BatchManager {
 }
 
 const handler = async (req, res) => {
-  if (req.method !== 'POST') {
-    return res.status(405).json({ error: 'Method Not Allowed' });
-  }
+  if (req.method !== 'POST') return res.status(405).json({ error: 'Method Not Allowed' });
 
   try {
-    // 🔒 2. SECURITY CHECK START
     const authHeader = req.headers.authorization;
-    if (!authHeader || !authHeader.startsWith('Bearer ')) {
-      return res.status(401).json({ error: 'Unauthorized: Missing token' });
-    }
-
+    if (!authHeader || !authHeader.startsWith('Bearer ')) return res.status(401).json({ error: 'Unauthorized' });
     const token = authHeader.split('Bearer ')[1];
-    const decodedToken = await auth.verifyIdToken(token);
-    const { email } = decodedToken;
+    const decodedToken = await admin.auth().verifyIdToken(token);
+    if (!ALLOWED_ADMINS.includes(decodedToken.email)) return res.status(403).json({ error: 'Unauthorized' });
 
-    if (!ALLOWED_ADMINS.includes(email)) {
-        return res.status(403).json({ error: 'Unauthorized: Admin access required' });
-    }
-    // 🔒 SECURITY CHECK END
+    // 1. FETCH USERS & QUIZZES (No need to fetch submissions anymore)
+    const [usersSnap, quizzesSnap] = await Promise.all([
+        db.collection('users').get(),
+        db.collection('quizzes').get() 
+    ]);
 
-    // 1. Get all users
-    const usersSnapshot = await db.collection('users').get();
-    
-    if (usersSnapshot.empty) {
-        return res.status(200).json({ message: "No users to reset." });
-    }
-
-    // 2. Prepare the Batch Manager
     const batchMgr = new BatchManager(db);
-    let count = 0;
+    let archivedCount = 0;
 
-    // 3. Queue updates using the safe manager
-    for (const doc of usersSnapshot.docs) {
-      await batchMgr.add((batch) => {
-          batch.update(doc.ref, { 
-            totalPoints: 0 
-          });
-      });
-      count++;
-    }
+    // 2. ZERO OUT USERS (Leaderboard Reset)
+    usersSnap.forEach(doc => {
+        batchMgr.add(batch => {
+            batch.update(doc.ref, { totalPoints: 0 });
+        });
+    });
 
-    // 4. Final Commit
+    // 3. ARCHIVE EXPIRED QUIZZES
+    // We mark them so future regrades don't mess up the new leaderboard
+    quizzesSnap.forEach(doc => {
+        const data = doc.data();
+        if (data.status === 'EXPIRED') {
+            batchMgr.add(batch => {
+                batch.update(doc.ref, { archived: true });
+            });
+            archivedCount++;
+        }
+    });
+
     await batchMgr.commit();
 
-    console.log(`Reset leaderboard for ${count} users.`);
-    return res.status(200).json({ success: true, count });
+    console.log(`Reset complete. Users: ${usersSnap.size}, Quizzes Archived: ${archivedCount}`);
+    res.status(200).json({ success: true, count: usersSnap.size, archivedCount });
 
   } catch (error) {
     console.error("Reset Error:", error);
-    if (error.code === 'auth/id-token-expired') {
-        return res.status(401).json({ error: 'Token expired' });
-    }
-    return res.status(500).json({ error: error.message });
+    res.status(500).json({ error: error.message });
   }
 };
 
