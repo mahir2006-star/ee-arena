@@ -140,22 +140,43 @@ export default function AdminDashboard() {
     finally { setActionLoading(false); }
   };
 
-  const handleRemindPending = async (quizId: string) => {
-    if(!window.confirm("🔔 NUDGE PENDING STUDENTS?\n\nThis will email ONLY students who have NOT attempted this specific quiz yet.")) return;
+ const handleRemindPending = async (quizId: string) => {
+    // 1. Update confirmation text to warn about the sequence
+    if(!window.confirm("🔔 START AUTO-NUDGE SEQUENCE?\n\nThis will send emails in safe batches (Max 75) to respect IITK server limits.\n\n⚠️ DO NOT CLOSE THIS TAB until you see the Success message.")) return;
 
     setActionLoading(true);
-    try {
-        const token = await user?.getIdToken();
-        const res = await fetch('/api/admin/remind-pending', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-            body: JSON.stringify({ quizId })
-        });
-        const data = await res.json();
-        if(res.ok) alert(`✅ Reminder sent to ${data.count} students!`);
-        else throw new Error(data.error);
-    } catch(e: any) { alert("Error: " + e.message); }
-    finally { setActionLoading(false); }
+
+    // 2. Recursive function to handle the "Chaining"
+    const sendBatch = async (iteration = 1) => {
+        try {
+            const token = await user?.getIdToken();
+            const res = await fetch('/api/admin/remind-pending', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+                body: JSON.stringify({ quizId })
+            });
+            const data = await res.json();
+            
+            if(!res.ok) throw new Error(data.error);
+
+            // 3. Check the "done" flag from your new backend logic
+            if (data.done) {
+                alert(`✅ Sequence Complete! All emails delivered successfully.`);
+                setActionLoading(false);
+            } else {
+                // 4. If not done, wait 1 second and hit the endpoint again automatically
+                // This resets the 10s timer on Vercel side because it's a new request!
+                //console.log(`Batch ${iteration} sent. ${data.remaining} emails remaining...`);
+                setTimeout(() => sendBatch(iteration + 1), 1000);
+            }
+        } catch(e: any) { 
+            alert("❌ Sequence Error: " + e.message); 
+            setActionLoading(false); 
+        }
+    };
+
+    // 5. Trigger the first batch
+    sendBatch();
   };
 
   const deleteQuiz = async (id: string) => {

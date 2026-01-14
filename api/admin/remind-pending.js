@@ -34,7 +34,6 @@ const handler = async (req, res) => {
   try {
     const authHeader = req.headers.authorization;
     if (!authHeader || !authHeader.startsWith('Bearer ')) return res.status(401).json({ error: 'Unauthorized' });
-
     const token = authHeader.split('Bearer ')[1];
     const decodedToken = await auth.verifyIdToken(token);
     if (!ALLOWED_ADMINS.includes(decodedToken.email)) return res.status(403).json({ error: 'Unauthorized' });
@@ -42,38 +41,32 @@ const handler = async (req, res) => {
     const { quizId } = req.body;
     if (!quizId) return res.status(400).json({ error: "Missing quizId" });
 
-    // 1. FAST PARALLEL FETCH
-    // Get all users AND all completed submissions instantly to save time
+    // 1. GET PENDING LIST
     const [usersSnap, submissionsSnap] = await Promise.all([
         db.collection('users').get(),
-        db.collection('submissions')
-          .where('quizId', '==', quizId)
-          .where('status', '==', 'COMPLETED')
-          .select('userId')
-          .get()
+        db.collection('submissions').where('quizId', '==', quizId).where('status', '==', 'COMPLETED').select('userId').get()
     ]);
 
-    // 2. FILTER LOGIC (In-Memory, Instant)
     const doneUserIds = new Set();
     submissionsSnap.forEach(doc => doneUserIds.add(doc.data().userId));
 
     const pendingEmails = [];
     usersSnap.forEach(doc => {
       const user = doc.data();
-      // Only email valid addresses who haven't finished
-      if (user.email && !doneUserIds.has(doc.id)) {
-        pendingEmails.push(user.email);
-      }
+      if (user.email && !doneUserIds.has(doc.id)) pendingEmails.push(user.email);
     });
 
-    if (pendingEmails.length === 0) return res.status(200).json({ message: "Everyone has finished! 🎉" });
+    if (pendingEmails.length === 0) return res.status(200).json({ done: true, message: "Everyone has finished! 🎉" });
 
-    // 3. THE "ALL-IN-ONE" SEND
-    // We send to everyone in the BCC field of a single envelope.
-    // This is the fastest possible way to send mail.
+    // 2. SAFETY BATCH: 70 Emails (Fits in ~3-4s, beating the 10s limit)
+    // 210 students / 70 = Exactly 3 batches (Safe for IITK limit)
+    const BATCH_SIZE = 70;
+    const safeBatch = pendingEmails.slice(0, BATCH_SIZE);
+    const remaining = pendingEmails.length - safeBatch.length;
+
     await transporter.sendMail({
       from: `"Mission Control" <${process.env.IITK_USERNAME}@iitk.ac.in>`,
-      bcc: pendingEmails, // 🚀 Sending to all ~210 at once
+      bcc: safeBatch, 
       subject: "⚠️ Mission Incomplete: Quiz Pending",
       html: `
         <div style="font-family: sans-serif; padding: 20px; border: 1px solid #ddd; border-radius: 10px;">
@@ -87,7 +80,13 @@ const handler = async (req, res) => {
       `
     });
 
-    res.status(200).json({ success: true, count: pendingEmails.length });
+    // 3. TELL FRONTEND TO CONTINUE
+    res.status(200).json({ 
+        success: true, 
+        sentCount: safeBatch.length, 
+        done: remaining === 0, // Frontend looks for this
+        remaining
+    });
 
   } catch (error) {
     console.error("Email Error:", error);
