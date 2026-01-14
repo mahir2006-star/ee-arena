@@ -141,7 +141,7 @@ export default function AdminDashboard() {
   };
 
 const handleRemindPending = async (quizId: string) => {
-    if(!window.confirm("🔔 NUDGE PENDING STUDENTS?\n\nThis will send a single blast email to all students who haven't finished.")) return;
+    if(!window.confirm("🔔 NUDGE PENDING STUDENTS?\n\nThis will send reminders to all students who haven't finished.")) return;
 
     setActionLoading(true);
     try {
@@ -153,7 +153,7 @@ const handleRemindPending = async (quizId: string) => {
         });
         const data = await res.json();
         
-        if(res.ok) alert(`✅ Success! Sent reminders to ${data.count} students.`);
+        if(res.ok) alert(`✅ Success! Emails sent to ${data.count} students.`);
         else throw new Error(data.error);
         
     } catch(e: any) { 

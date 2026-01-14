@@ -17,12 +17,11 @@ if (!admin.apps.length) {
 const db = admin.firestore();
 const auth = admin.auth(); 
 
-// 🟢 GMAIL CONFIGURATION
 const transporter = nodemailer.createTransport({
   service: 'gmail',
   auth: {
-    user: process.env.IITK_USERNAME, // Gmail Address
-    pass: process.env.IITK_PASSWORD  // App Password
+    user: process.env.IITK_USERNAME, 
+    pass: process.env.IITK_PASSWORD 
   }
 });
 
@@ -55,33 +54,44 @@ const handler = async (req, res) => {
     const pendingEmails = [];
     usersSnap.forEach(doc => {
       const user = doc.data();
-      if (user.email && !doneUserIds.has(doc.id)) {
-        pendingEmails.push(user.email);
-      }
+      if (user.email && !doneUserIds.has(doc.id)) pendingEmails.push(user.email);
     });
 
     if (pendingEmails.length === 0) return res.status(200).json({ message: "Everyone has finished! 🎉" });
 
-    // 2. ONE-SHOT SEND
-    // Gmail allows 500/day. You have ~210. 
-    // Sending all at once takes <3 seconds.
-    await transporter.sendMail({
-      from: `"Mission Control" <${process.env.IITK_USERNAME}>`,
-      bcc: pendingEmails, 
-      subject: "⚠️ Mission Incomplete: Quiz Pending",
-      html: `
-        <div style="font-family: sans-serif; padding: 20px; border: 1px solid #ddd; border-radius: 10px;">
-          <h2 style="color: #d32f2f;">⚠️ Action Required</h2>
-          <p>Cadet,</p>
-          <p>You have not completed the active quiz yet.</p>
-          <p><strong>Login now to maintain your streak!</strong></p>
-          <br>
-          <a href="https://ee-arena.vercel.app" style="background-color: #000; color: #fff; padding: 10px 20px; text-decoration: none; border-radius: 5px;">Open Dashboard</a>
-        </div>
-      `
-    });
+    // 🟢 2. CREATE BATCHES (Internal Loop)
+    // We split the pending list into chunks of 90 to satisfy Gmail limits
+    const BATCH_SIZE = 90;
+    const batches = [];
+    for (let i = 0; i < pendingEmails.length; i += BATCH_SIZE) {
+        batches.push(pendingEmails.slice(i, i + BATCH_SIZE));
+    }
 
-    res.status(200).json({ success: true, count: pendingEmails.length });
+    // 🟢 3. PARALLEL SEND
+    // We Map each batch to a promise and await them ALL at once.
+    // This executes in ~3 seconds total regardless of batch count.
+    const emailPromises = batches.map(batch => 
+        transporter.sendMail({
+            from: `"Mission Control" <${process.env.IITK_USERNAME}>`,
+            bcc: batch, 
+            subject: "⚠️ Mission Incomplete: Quiz Pending",
+            html: `
+            <div style="font-family: sans-serif; padding: 20px; border: 1px solid #ddd; border-radius: 10px;">
+                <h2 style="color: #d32f2f;">⚠️ Action Required</h2>
+                <p>Cadet,</p>
+                <p>You have not completed the active quiz yet.</p>
+                <p><strong>Login now to maintain your streak!</strong></p>
+                <br>
+                <a href="https://ee-arena.vercel.app" style="background-color: #000; color: #fff; padding: 10px 20px; text-decoration: none; border-radius: 5px;">Open Dashboard</a>
+            </div>
+            `
+        })
+    );
+
+    // Wait for all chunks to finish
+    await Promise.all(emailPromises);
+
+    res.status(200).json({ success: true, count: pendingEmails.length, batches: batches.length });
 
   } catch (error) {
     console.error("Email Error:", error);
