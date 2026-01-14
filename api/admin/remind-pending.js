@@ -38,10 +38,10 @@ const handler = async (req, res) => {
     const decodedToken = await auth.verifyIdToken(token);
     if (!ALLOWED_ADMINS.includes(decodedToken.email)) return res.status(403).json({ error: 'Unauthorized' });
 
-    const { quizId } = req.body;
+    // 🟢 1. GET SKIP PARAMETER
+    const { quizId, skip = 0 } = req.body; 
     if (!quizId) return res.status(400).json({ error: "Missing quizId" });
 
-    // 1. GET PENDING LIST
     const [usersSnap, submissionsSnap] = await Promise.all([
         db.collection('users').get(),
         db.collection('submissions').where('quizId', '==', quizId).where('status', '==', 'COMPLETED').select('userId').get()
@@ -50,19 +50,26 @@ const handler = async (req, res) => {
     const doneUserIds = new Set();
     submissionsSnap.forEach(doc => doneUserIds.add(doc.data().userId));
 
-    const pendingEmails = [];
+    let pendingEmails = [];
     usersSnap.forEach(doc => {
       const user = doc.data();
       if (user.email && !doneUserIds.has(doc.id)) pendingEmails.push(user.email);
     });
 
+    // 🟢 2. SORT LIST (Crucial for consistent pagination)
+    pendingEmails.sort(); 
+
     if (pendingEmails.length === 0) return res.status(200).json({ done: true, message: "Everyone has finished! 🎉" });
 
-    // 2. SAFETY BATCH: 70 Emails (Fits in ~3-4s, beating the 10s limit)
-    // 210 students / 70 = Exactly 3 batches (Safe for IITK limit)
+    // 🟢 3. APPLY PAGINATION
+    // If skip is 0, we take 0-70. If skip is 70, we take 70-140.
     const BATCH_SIZE = 70;
-    const safeBatch = pendingEmails.slice(0, BATCH_SIZE);
-    const remaining = pendingEmails.length - safeBatch.length;
+    const safeBatch = pendingEmails.slice(skip, skip + BATCH_SIZE);
+    
+    // Check if we are actually done
+    if (safeBatch.length === 0) {
+        return res.status(200).json({ done: true, sentCount: 0 });
+    }
 
     await transporter.sendMail({
       from: `"Mission Control" <${process.env.IITK_USERNAME}@iitk.ac.in>`,
@@ -80,12 +87,12 @@ const handler = async (req, res) => {
       `
     });
 
-    // 3. TELL FRONTEND TO CONTINUE
+    // 🟢 4. RETURN PROGRESS
     res.status(200).json({ 
         success: true, 
         sentCount: safeBatch.length, 
-        done: remaining === 0, // Frontend looks for this
-        remaining
+        done: (skip + BATCH_SIZE) >= pendingEmails.length,
+        nextSkip: skip + BATCH_SIZE // Tell frontend where to start next
     });
 
   } catch (error) {

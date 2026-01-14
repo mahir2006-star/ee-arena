@@ -141,33 +141,31 @@ export default function AdminDashboard() {
   };
 
  const handleRemindPending = async (quizId: string) => {
-    // 1. Update confirmation text to warn about the sequence
-    if(!window.confirm("🔔 START AUTO-NUDGE SEQUENCE?\n\nThis will send emails in safe batches (Max 75) to respect IITK server limits.\n\n⚠️ DO NOT CLOSE THIS TAB until you see the Success message.")) return;
+    if(!window.confirm("🔔 START AUTO-NUDGE SEQUENCE?\n\nThis will send emails in batches of 70 (Paginated) to respect limits.\n\n⚠️ DO NOT CLOSE THIS TAB until finished.")) return;
 
     setActionLoading(true);
 
-    // 2. Recursive function to handle the "Chaining"
-    const sendBatch = async (iteration = 1) => {
+    // 🟢 Updated Loop with 'skip' logic
+    const sendBatch = async (currentSkip = 0) => {
         try {
             const token = await user?.getIdToken();
             const res = await fetch('/api/admin/remind-pending', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-                body: JSON.stringify({ quizId })
+                // Pass the current skip value
+                body: JSON.stringify({ quizId, skip: currentSkip }) 
             });
             const data = await res.json();
             
             if(!res.ok) throw new Error(data.error);
 
-            // 3. Check the "done" flag from your new backend logic
             if (data.done) {
-                alert(`✅ Sequence Complete! All emails delivered successfully.`);
+                alert(`✅ Sequence Complete! Last batch sent.`);
                 setActionLoading(false);
             } else {
-                // 4. If not done, wait 1 second and hit the endpoint again automatically
-                // This resets the 10s timer on Vercel side because it's a new request!
-                //console.log(`Batch ${iteration} sent. ${data.remaining} emails remaining...`);
-                setTimeout(() => sendBatch(iteration + 1), 1000);
+                //console.log(`Batch sent (Offset ${currentSkip}). Sending next batch...`);
+                // Wait 2s to be gentle, then call with NEW skip value
+                setTimeout(() => sendBatch(data.nextSkip), 2000); 
             }
         } catch(e: any) { 
             alert("❌ Sequence Error: " + e.message); 
@@ -175,8 +173,8 @@ export default function AdminDashboard() {
         }
     };
 
-    // 5. Trigger the first batch
-    sendBatch();
+    // Start at 0
+    sendBatch(0);
   };
 
   const deleteQuiz = async (id: string) => {
