@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { auth } from '../firebase';
-import { sendEmailVerification, signOut } from 'firebase/auth';
+import { signOut } from 'firebase/auth'; // 🟢 Removed sendEmailVerification import
 import { useNavigate } from 'react-router-dom';
 import { useTheme } from '../ThemeContext';
 import { isAdmin } from '../config';
@@ -19,7 +19,7 @@ export default function VerifyEmail() {
         // Case 1: Not logged in at all
         navigate('/login');
       } else if (user.emailVerified) {
-        // Case 2: Already verified (Why are you here?)
+        // Case 2: Already verified -> Redirect to appropriate dashboard
         if (isAdmin(user.email)) navigate('/admin');
         else navigate('/student');
       }
@@ -29,14 +29,37 @@ export default function VerifyEmail() {
   }, [navigate]);
 
   const handleSendLink = async () => {
-    if (!auth.currentUser) return;
+    const user = auth.currentUser;
+    if (!user) return;
+    
     setLoading(true);
+    setError('');
+    setSent(false);
+
     try { 
-      await sendEmailVerification(auth.currentUser); 
+      // 1. Get the user's ID token (Security)
+      const token = await user.getIdToken();
+
+      // 2. Call your custom API with op: 'RESEND_VERIFICATION'
+      const response = await fetch('/api/register', {
+        method: 'POST',
+        headers: {
+            'Authorization': `Bearer ${token}`,
+            'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+            op: 'RESEND_VERIFICATION' // <--- The new op code
+        })
+      });
+
+      if (!response.ok) {
+          const data = await response.json();
+          throw new Error(data.error || 'Failed to send email');
+      }
+
       setSent(true); 
-      setError(''); 
     } catch (err: any) { 
-      setError('Rate Limit: Please wait before retrying.'); 
+      setError(err.message || 'Error sending email. Try again later.'); 
     } finally { 
       setLoading(false); 
     }
@@ -63,7 +86,7 @@ export default function VerifyEmail() {
   return (
     <div className="min-h-screen relative flex items-center justify-center p-6 bg-gray-50 dark:bg-slate-950 transition-colors duration-500 overflow-hidden font-sans">
       
-      {/* Background & Theme Toggle (Same as before) */}
+      {/* Background & Theme Toggle */}
       <div className="absolute inset-0 opacity-10 dark:opacity-20 pointer-events-none" style={{ backgroundImage: 'radial-gradient(circle at 2px 2px, gray 1px, transparent 0)', backgroundSize: '40px 40px' }}></div>
       <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[600px] h-[600px] bg-cyan-500/10 rounded-full blur-3xl pointer-events-none"></div>
       <button onClick={toggleTheme} className="absolute top-8 right-8 text-2xl z-20 hover:rotate-12 transition-transform">{theme === 'dark' ? '☀️' : '🌙'}</button>
@@ -95,7 +118,9 @@ export default function VerifyEmail() {
             <button onClick={handleCheck} disabled={loading} className="w-full py-4 bg-slate-900 dark:bg-white text-white dark:text-slate-900 font-bold rounded-xl hover:scale-[1.02] transition-transform shadow-lg">{loading ? 'Scanning Database...' : 'I Have Verified My Email'}</button>
 
             <div className="grid grid-cols-2 gap-4">
-              <button onClick={handleSendLink} className="py-3 bg-gray-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-bold rounded-xl hover:bg-gray-200 dark:hover:bg-slate-700 transition text-sm">Resend Link</button>
+              <button onClick={handleSendLink} disabled={loading} className="py-3 bg-gray-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-bold rounded-xl hover:bg-gray-200 dark:hover:bg-slate-700 transition text-sm">
+                {loading ? 'Sending...' : 'Resend Link'}
+              </button>
               <button onClick={() => signOut(auth).then(() => navigate('/login'))} className="py-3 border border-gray-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 font-bold rounded-xl hover:text-red-500 hover:border-red-200 transition text-sm">Logout</button>
             </div>
           </div>

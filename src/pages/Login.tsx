@@ -1,9 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { auth } from '../firebase';
-import { signInWithEmailAndPassword, sendEmailVerification } from 'firebase/auth';
+import { signInWithEmailAndPassword } from 'firebase/auth'; 
 import { useTheme } from '../ThemeContext';
-import { isAdmin } from '../config'; // <--- Import logic
+import { isAdmin } from '../config'; 
 
 export default function Login() {
   const [email, setEmail] = useState('');
@@ -15,19 +15,12 @@ export default function Login() {
   const [checkingAuth, setCheckingAuth] = useState(true);
   const { theme, toggleTheme } = useTheme();
 
-  // 1. Session Check
   useEffect(() => {
     const unsubscribe = auth.onAuthStateChanged((user) => {
       if (user) {
-        if (!user.emailVerified) {
-          navigate('/verify-email');
-        } else if (isAdmin(user.email)) {
-          // 🚀 ADMIN DETECTED -> Go to Console
-          navigate('/admin');
-        } else {
-          // 🎓 STUDENT DETECTED -> Go to Dashboard
-          navigate('/student');
-        }
+        if (!user.emailVerified) navigate('/verify-email');
+        else if (isAdmin(user.email)) navigate('/admin');
+        else navigate('/student');
       } else {
         setCheckingAuth(false);
       }
@@ -41,31 +34,29 @@ export default function Login() {
     setLoading(true);
     try {
       if (isRegistering) {
-        // Register Logic
+        // 🟢 UPDATE: Added op: 'REGISTER'
         const response = await fetch('/api/register', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email, password }),
+          body: JSON.stringify({ 
+              op: 'REGISTER', // <--- IMPORTANT
+              email, 
+              password 
+          }),
         });
+        
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || 'Registration failed');
         
-        const userCredential = await signInWithEmailAndPassword(auth, email, password);
-        await sendEmailVerification(userCredential.user);
+        await signInWithEmailAndPassword(auth, email, password);
         navigate('/verify-email');
       } else {
-        // Login Logic
         const userCredential = await signInWithEmailAndPassword(auth, email, password);
         const user = userCredential.user;
 
-        // ROUTING LOGIC
-        if (!user.emailVerified) {
-           navigate('/verify-email');
-        } else if (isAdmin(user.email)) {
-           navigate('/admin');
-        } else {
-           navigate('/student');
-        }
+        if (!user.emailVerified) navigate('/verify-email');
+        else if (isAdmin(user.email)) navigate('/admin');
+        else navigate('/student');
       }
     } catch (err: any) {
       if (err.code === 'auth/invalid-credential') setError('Invalid email or password.');
@@ -79,8 +70,6 @@ export default function Login() {
 
   return (
     <div className="min-h-screen flex transition-colors duration-500 bg-white dark:bg-slate-900">
-      
-      {/* LEFT SIDE: Image */}
       <div className="hidden lg:flex w-1/2 relative bg-slate-900 items-center justify-center overflow-hidden">
         <img 
           src="https://images.unsplash.com/photo-1518770660439-4636190af475?q=80&w=2070&auto=format&fit=crop" 
@@ -98,7 +87,6 @@ export default function Login() {
         </div>
       </div>
 
-      {/* RIGHT SIDE: Form */}
       <div className="w-full lg:w-1/2 flex flex-col items-center justify-center p-8 relative">
         <button onClick={toggleTheme} className="absolute top-8 right-8 text-2xl hover:rotate-12 transition">
             {theme === 'dark' ? '☀️' : '🌙'}
@@ -172,7 +160,6 @@ export default function Login() {
               {isRegistering ? 'Login' : 'Create Account'}
             </button>
           </p>
-          {/* 🟢 NEW: Contact Support Footer */}
           <div className="mt-12 pt-6 border-t border-gray-100 dark:border-slate-800 text-center">
             <p className="text-[10px] text-slate-400 uppercase tracking-widest font-bold mb-1">Technical Support</p>
             <a href="mailto:aswaaiitp23@iitk.ac.in" className="text-xs font-mono text-slate-500 dark:text-slate-400 hover:text-cyan-600 dark:hover:text-cyan-400 transition-colors">

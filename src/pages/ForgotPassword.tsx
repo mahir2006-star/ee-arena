@@ -1,9 +1,8 @@
-import React, { useState, useEffect } from 'react'; // <--- Added useEffect
-import { Link, useNavigate } from 'react-router-dom'; // <--- Added useNavigate
+import React, { useState, useEffect } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import { auth } from '../firebase';
-import { sendPasswordResetEmail } from 'firebase/auth';
 import { useTheme } from '../ThemeContext';
-import { isAdmin } from '../config'; // <--- Import Admin Check
+import { isAdmin } from '../config';
 
 export default function ForgotPassword() {
   const [email, setEmail] = useState('');
@@ -11,13 +10,11 @@ export default function ForgotPassword() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const { theme, toggleTheme } = useTheme();
-  const navigate = useNavigate(); // <--- Hook
+  const navigate = useNavigate();
 
-  // 🔒 SESSION GUARD: If already logged in, go to Dashboard
   useEffect(() => {
     const unsubscribe = auth.onAuthStateChanged((user) => {
       if (user) {
-        // If user is here, they don't need to reset password via email
         if (isAdmin(user.email)) navigate('/admin');
         else navigate('/student');
       }
@@ -27,7 +24,9 @@ export default function ForgotPassword() {
 
   const handleReset = async (e: React.FormEvent) => {
     e.preventDefault();
-    setMessage(''); setError(''); setLoading(true);
+    setMessage(''); 
+    setError(''); 
+    setLoading(true);
     
     if (!email.endsWith('@iitk.ac.in')) { 
       setError('Access Denied: IITK domain required.'); 
@@ -36,11 +35,22 @@ export default function ForgotPassword() {
     }
 
     try {
-      await sendPasswordResetEmail(auth, email);
+      // 🟢 UPDATE: Calls /api/register with op: 'RESET_PASSWORD'
+      const response = await fetch('/api/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ 
+            op: 'RESET_PASSWORD', // <--- IMPORTANT
+            email 
+        })
+      });
+
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Failed to send email');
+
       setMessage('Recovery protocol initiated. Check your inbox.');
     } catch (err: any) {
-      if (err.code === 'auth/user-not-found') setError('Identity not found in database.');
-      else setError('Transmission failed. Retry.');
+      setError(err.message || 'Transmission failed. Retry.');
     } finally { 
       setLoading(false); 
     }
@@ -48,8 +58,6 @@ export default function ForgotPassword() {
 
   return (
     <div className="min-h-screen relative flex items-center justify-center overflow-hidden transition-colors duration-500 bg-gray-50 dark:bg-slate-950 font-sans">
-      
-      {/* Background & Theme Toggle (Same as before) */}
       <div className="absolute inset-0 overflow-hidden pointer-events-none">
         <div className="absolute top-0 left-1/2 -translate-x-1/2 w-[800px] h-[800px] bg-blue-500/20 rounded-full blur-[120px] opacity-50 animate-pulse"></div>
         <div className="absolute bottom-0 right-0 w-[600px] h-[600px] bg-cyan-500/10 rounded-full blur-[100px] opacity-30"></div>
@@ -58,7 +66,6 @@ export default function ForgotPassword() {
         {theme === 'dark' ? '☀️' : '🌙'}
       </button>
 
-      {/* Main Card */}
       <div className="relative z-10 w-full max-w-md p-1">
         <div className="absolute inset-0 bg-gradient-to-r from-cyan-500 to-blue-600 rounded-3xl blur opacity-20 dark:opacity-40"></div>
         <div className="relative bg-white/80 dark:bg-slate-900/80 backdrop-blur-2xl rounded-3xl p-8 border border-white/20 dark:border-slate-700 shadow-2xl">
