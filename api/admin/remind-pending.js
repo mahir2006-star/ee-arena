@@ -44,7 +44,7 @@ const handler = async (req, res) => {
     }
     const { quizId } = req.body; 
     if (!quizId) return res.status(400).json({ error: "Missing quizId" });
-    const mailingList = 'ee210@iitk.ac.in'; 
+    const mailingList = 'EE210@iitk.ac.in'; 
 
     const info = await transporter.sendMail({
         from: `"Mission Control" <${process.env.IITK_USERNAME}>`,
