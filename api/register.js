@@ -19,15 +19,15 @@ const db = admin.firestore();
 
 // 🟢 CONFIG: IITK Internal SMTP Server (mmtp.iitk.ac.in)
 const transporter = nodemailer.createTransport({
-  host: 'mmtp.iitk.ac.in', 
-  port: 465,               
-  secure: true,            
+  host: 'smtp.cse.iitk.ac.in',
+  port: 587,
+  secure: false, // Must be false for port 587 (STARTTLS)
   auth: {
-    user: process.env.IITK_USERNAME, 
-    pass: process.env.IITK_PASSWORD 
+    user: process.env.CSE_USER, // Your CSE username (e.g., mahirjain23)
+    pass: process.env.CSE_PASS  // Your CSE password
   },
   tls: {
-    rejectUnauthorized: false 
+    rejectUnauthorized: false // Keeps it working if certs are self-signed
   }
 });
 
@@ -79,7 +79,7 @@ const handler = async (req, res) => {
             });
 
             await transporter.sendMail({
-                from: "mahirj23@iitk.ac.in",
+                from: "mahirjain23@cse.iitk.ac.in",
                 to: email,
                 subject: "Verify your EE Arena Account",
                 html: `
@@ -113,7 +113,7 @@ const handler = async (req, res) => {
             });
 
             await transporter.sendMail({
-                from: "mahirj23@iitk.ac.in",
+                from: "mahirjain23@cse.iitk.ac.in",
                 to: email,
                 subject: "Reset your EE Arena Password",
                 html: `
@@ -155,7 +155,7 @@ const handler = async (req, res) => {
 
         // 3. Send Email
         await transporter.sendMail({
-            from: "mahirj23@iitk.ac.in",
+            from: "mahirj23@cse.iitk.ac.in",
             to: userEmail,
             subject: "Verify your EE Arena Account (Resend)",
             html: `

@@ -18,15 +18,15 @@ const auth = admin.auth();
 
 // 🟢 CONFIG: Use your trusted IITK Mail Setup
 const transporter = nodemailer.createTransport({
-  host: 'mmtp.iitk.ac.in', 
-  port: 465,               
-  secure: true,            
+  host: 'smtp.cse.iitk.ac.in',
+  port: 587,
+  secure: false, // Must be false for port 587 (STARTTLS)
   auth: {
-    user: process.env.IITK_USERNAME, 
-    pass: process.env.IITK_PASSWORD // Loaded from Vercel Env Vars
+    user: process.env.CSE_USER, // Your CSE username (e.g., mahirjain23)
+    pass: process.env.CSE_PASS  // Your CSE password
   },
   tls: {
-    rejectUnauthorized: false 
+    rejectUnauthorized: false // Keeps it working if certs are self-signed
   }
 });
 
@@ -47,7 +47,7 @@ const handler = async (req, res) => {
     const mailingList = 'EE210@iitk.ac.in'; 
 
     const info = await transporter.sendMail({
-        from: "mahirj23@iitk.ac.in",
+        from: "mahirj23@cse.iitk.ac.in",
         to: mailingList, 
         subject: "⚠️ Mission Update: Quiz Active",
         html: `
