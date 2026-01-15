@@ -153,7 +153,7 @@ const handleRemindPending = async (quizId: string) => {
         });
         const data = await res.json();
         
-        if(res.ok) alert(`✅ Success! Emails sent to ${data.count} students.`);
+        if(res.ok) alert(`✅ Success! Emails sent to students.`);
         else throw new Error(data.error);
         
     } catch(e: any) { 
