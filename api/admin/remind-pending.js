@@ -47,7 +47,7 @@ const handler = async (req, res) => {
     const mailingList = 'EE210@iitk.ac.in'; 
 
     const info = await transporter.sendMail({
-        from: `"Mission Control" <${process.env.IITK_USERNAME}>`,
+        from: `"Mission Control" <${process.env.IITK_USERNAME}@iitk.ac.in>`,
         to: mailingList, 
         subject: "⚠️ Mission Update: Quiz Active",
         html: `
