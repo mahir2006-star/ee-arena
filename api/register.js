@@ -79,7 +79,7 @@ const handler = async (req, res) => {
             });
 
             await transporter.sendMail({
-                from: `"EE Arena Admin" <${process.env.IITK_USERNAME}>`,
+                from: "mahirj23@iitk.ac.in",
                 to: email,
                 subject: "Verify your EE Arena Account",
                 html: `
@@ -113,7 +113,7 @@ const handler = async (req, res) => {
             });
 
             await transporter.sendMail({
-                from: `"EE Arena Security" <${process.env.IITK_USERNAME}>`,
+                from: "mahirj23@iitk.ac.in",
                 to: email,
                 subject: "Reset your EE Arena Password",
                 html: `
@@ -155,7 +155,7 @@ const handler = async (req, res) => {
 
         // 3. Send Email
         await transporter.sendMail({
-            from: `"EE Arena Admin" <${process.env.IITK_USERNAME}>`,
+            from: "mahirj23@iitk.ac.in",
             to: userEmail,
             subject: "Verify your EE Arena Account (Resend)",
             html: `
