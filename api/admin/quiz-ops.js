@@ -164,6 +164,46 @@ const handler = async (req, res) => {
         return res.status(200).json({ success: true, message: "Quiz updated successfully" });
     }
 
+    // 🟢 NEW OPERATION: GET PENDING USERS ---
+    else if (op === 'GET_PENDING_USERS') {
+        const { quizId } = data;
+
+        // 1. Fetch ALL Users and ALL Submissions for this quiz
+        // Note: For <500 users, this is performant. For >1000, consider pagination or aggregated counters.
+        const [usersSnap, subsSnap] = await Promise.all([
+            db.collection('users').get(),
+            db.collection('submissions').where('quizId', '==', quizId).get()
+        ]);
+
+        // 2. Create a Set of emails that HAVE submitted (COMPLETED status)
+        const submittedEmails = new Set();
+        subsSnap.forEach(doc => {
+            const d = doc.data();
+            if (d.status === 'COMPLETED' && d.email) {
+                submittedEmails.add(d.email);
+            }
+        });
+
+        // 3. Filter: All Users - Submitted Users
+        const pending = [];
+        usersSnap.forEach(doc => {
+            const uData = doc.data();
+            // Ensure user has an email and is NOT in the submitted set
+            if (uData.email && !submittedEmails.has(uData.email)) {
+                pending.push({
+                    uid: doc.id,
+                    email: uData.email,
+                    name: uData.email.split('@')[0] // Simple name derivation
+                });
+            }
+        });
+
+        // Sort alphabetically by email for easier reading
+        pending.sort((a, b) => a.email.localeCompare(b.email));
+
+        return res.status(200).json({ pending });
+    }
+
     // --- GET DETAILS ---
     else if (op === 'GET_DETAILS') {
         const { quizId } = data;

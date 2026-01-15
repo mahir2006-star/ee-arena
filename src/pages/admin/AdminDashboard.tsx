@@ -27,7 +27,7 @@ interface Submission {
   email?: string;
   score: number;
   submittedAt: any;
-  status: string; // 🟢 Added status field
+  status: string;
   answers: Record<string, any> | any[];
 }
 
@@ -40,6 +40,12 @@ interface Question {
   correctIndex?: number;
   correctAnswer?: string;
   matchPairs?: { left: string; right: string }[];
+}
+
+interface PendingUser {
+    uid: string;
+    email: string;
+    name: string;
 }
 
 export default function AdminDashboard() {
@@ -58,6 +64,11 @@ export default function AdminDashboard() {
   
   const [selectedSubmission, setSelectedSubmission] = useState<Submission | null>(null);
   const [showLeaderboard, setShowLeaderboard] = useState(false);
+
+  // 🟢 NEW STATE FOR PENDING MODAL
+  const [showPendingModal, setShowPendingModal] = useState(false);
+  const [pendingUsers, setPendingUsers] = useState<PendingUser[]>([]);
+  const [pendingLoading, setPendingLoading] = useState(false);
 
   useEffect(() => {
     const checkAuth = async () => {
@@ -123,44 +134,49 @@ export default function AdminDashboard() {
     finally { setActionLoading(false); }
   };
 
-  const handleGlobalEmail = async () => {
-    if(!window.confirm("📢 SEND GLOBAL REMINDER?\n\nThis will email ALL users to come back to the platform.\nProceed?")) return;
+  // 🟢 NEW FUNCTION: Fetch Pending Users
+  const handleShowPending = async (quizId: string) => {
+    setPendingLoading(true);
+    setShowPendingModal(true);
+    setPendingUsers([]); 
     
-    setActionLoading(true);
     try {
         const token = await user?.getIdToken();
-        const res = await fetch('/api/admin/send-reminder', {
+        const res = await fetch('/api/admin/quiz-ops', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-            body: JSON.stringify({ userId: user?.uid })
-        });
-        if(res.ok) alert("✅ Emails sent successfully!");
-        else throw new Error("Failed");
-    } catch(e) { alert("Error sending emails."); }
-    finally { setActionLoading(false); }
-  };
-
-const handleRemindPending = async (quizId: string) => {
-    if(!window.confirm("🔔 NUDGE PENDING STUDENTS?\n\nThis will send reminders to all students who haven't finished.")) return;
-
-    setActionLoading(true);
-    try {
-        const token = await user?.getIdToken();
-        const res = await fetch('/api/admin/remind-pending', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-            body: JSON.stringify({ quizId })
+            body: JSON.stringify({ 
+                op: 'GET_PENDING_USERS', 
+                userId: user?.uid, 
+                quizId: quizId 
+            })
         });
         const data = await res.json();
-        
-        if(res.ok) alert(`✅ Success! Emails sent to students.`);
-        else throw new Error(data.error);
-        
-    } catch(e: any) { 
-        alert("Error: " + e.message); 
-    } finally { 
-        setActionLoading(false); 
+        if (res.ok) {
+            setPendingUsers(data.pending || []);
+        } else {
+            alert("Failed to fetch pending list");
+            setShowPendingModal(false);
+        }
+    } catch (e) {
+        console.error(e);
+        setShowPendingModal(false);
+    } finally {
+        setPendingLoading(false);
     }
+  };
+
+  // 🟢 NEW FUNCTION: Copy Emails
+  const copyPendingEmails = () => {
+      const emails = pendingUsers.map(u => u.email).join(', ');
+      navigator.clipboard.writeText(emails);
+      alert(`Copied ${pendingUsers.length} emails to clipboard!`);
+  };
+
+  // 🟢 NEW FUNCTION: Open Mail Client
+  const openMailClient = () => {
+      const emails = pendingUsers.map(u => u.email).join(',');
+      window.open(`mailto:?bcc=${emails}&subject=Reminder: ${selectedQuiz?.title}&body=You have not submitted the quiz yet.`);
   };
 
   const deleteQuiz = async (id: string) => {
@@ -216,10 +232,7 @@ const handleRemindPending = async (quizId: string) => {
           ...sub, email: sub.email || "Missing in DB" 
         }));
 
-        // 🟢 FILTER: Only show users who ACTUALLY submitted
-        // This removes the 'IN_PROGRESS' rows from your table
         const completedOnly = enriched.filter((sub: any) => sub.status === 'COMPLETED');
-
         setSubmissions(completedOnly.sort((a: Submission, b: Submission) => b.score - a.score));
       }
       if (qRes.ok) setQuizQuestions(qData.questions || []);
@@ -348,7 +361,6 @@ const handleRemindPending = async (quizId: string) => {
               <button onClick={() => navigate('/admin/create')} className="px-6 py-3 bg-purple-600 hover:bg-purple-700 text-white font-bold rounded-lg">+ Create Quiz</button>
             </div>
 
-            {/* 🔥 NEW ZONE CONTROLS SECTION */}
             <div className="bg-white dark:bg-slate-900 p-6 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm mb-8 flex flex-col md:flex-row gap-6 items-center justify-between">
                 <div>
                     <h3 className="text-lg font-bold text-slate-800 dark:text-white mb-1">⚡ Platform Actions</h3>
@@ -396,12 +408,12 @@ const handleRemindPending = async (quizId: string) => {
                     <h2 className="text-xl font-bold border-l-2 border-slate-300 pl-4">{selectedQuiz.title}</h2>
                 </div>
                 <div className="flex gap-3">
+                    {/* 🟢 UPDATED: OPEN PENDING MODAL */}
                     <button 
-                        onClick={() => handleRemindPending(selectedQuiz.id)} 
-                        disabled={actionLoading}
-                        className="bg-amber-100 text-amber-800 border border-amber-200 px-4 py-2 rounded text-sm font-bold hover:bg-amber-200 transition disabled:opacity-50 mr-3"
+                        onClick={() => handleShowPending(selectedQuiz.id)} 
+                        className="bg-amber-100 text-amber-800 border border-amber-200 px-4 py-2 rounded text-sm font-bold hover:bg-amber-200 transition mr-3 flex items-center gap-2"
                     >
-                        {actionLoading ? "Sending..." : "🔔 Nudge Pending"}
+                        🔔 View Pending
                     </button>
                     <button onClick={exportCSV} className="bg-green-600 text-white px-4 py-2 rounded text-sm font-bold shadow hover:bg-green-500 transition">
                         📥 Export CSV
@@ -480,6 +492,61 @@ const handleRemindPending = async (quizId: string) => {
                 </div>
              </div>
          </div>
+      )}
+
+      {/* 🟢 PENDING USERS MODAL */}
+      {showPendingModal && (
+          <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
+              <div className="bg-white dark:bg-slate-900 w-full max-w-lg rounded-2xl p-6 border border-slate-200 dark:border-slate-700 shadow-2xl flex flex-col max-h-[80vh]">
+                  
+                  {/* Header */}
+                  <div className="flex justify-between items-center mb-4 border-b border-slate-100 dark:border-slate-800 pb-4">
+                      <div>
+                          <h3 className="text-lg font-bold">Pending Submissions</h3>
+                          <p className="text-xs text-slate-500">
+                              {pendingLoading ? "Calculating..." : `${pendingUsers.length} students haven't submitted`}
+                          </p>
+                      </div>
+                      <button onClick={() => setShowPendingModal(false)} className="bg-slate-100 dark:bg-slate-800 p-2 rounded-full hover:bg-slate-200 transition">✕</button>
+                  </div>
+
+                  {/* List */}
+                  <div className="flex-1 overflow-y-auto bg-slate-50 dark:bg-black/20 rounded-lg p-2 mb-4">
+                      {pendingLoading ? (
+                          <div className="flex items-center justify-center h-40 text-purple-500 font-bold">Fetching List...</div>
+                      ) : pendingUsers.length === 0 ? (
+                          <div className="text-center p-8 text-green-600 font-bold">🎉 Everyone has submitted!</div>
+                      ) : (
+                          <div className="space-y-1">
+                              {pendingUsers.map((u, i) => (
+                                  <div key={i} className="flex items-center gap-3 p-2 hover:bg-white dark:hover:bg-slate-800 rounded transition text-sm font-mono border border-transparent hover:border-slate-200">
+                                      <span className="text-slate-400 text-xs w-6">{i+1}.</span>
+                                      <span>{u.email}</span>
+                                  </div>
+                              ))}
+                          </div>
+                      )}
+                  </div>
+
+                  {/* Actions */}
+                  <div className="grid grid-cols-2 gap-3">
+                      <button 
+                          onClick={copyPendingEmails}
+                          disabled={pendingUsers.length === 0 || pendingLoading}
+                          className="flex items-center justify-center gap-2 bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 py-3 rounded-xl font-bold hover:bg-slate-300 dark:hover:bg-slate-700 transition disabled:opacity-50"
+                      >
+                          📋 Copy Emails
+                      </button>
+                      <button 
+                          onClick={openMailClient}
+                          disabled={pendingUsers.length === 0 || pendingLoading}
+                          className="flex items-center justify-center gap-2 bg-purple-600 text-white py-3 rounded-xl font-bold hover:bg-purple-700 transition disabled:opacity-50"
+                      >
+                          ✉️ Open Mail
+                      </button>
+                  </div>
+              </div>
+          </div>
       )}
 
       <LeaderboardOverlay isOpen={showLeaderboard} onClose={() => setShowLeaderboard(false)} />
