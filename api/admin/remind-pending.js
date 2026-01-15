@@ -14,14 +14,19 @@ if (!admin.apps.length) {
   });
 }
 
-const db = admin.firestore();
 const auth = admin.auth(); 
 
+// 🟢 CONFIG: Use your trusted IITK Mail Setup
 const transporter = nodemailer.createTransport({
-  service: 'gmail',
+  host: 'mmtp.iitk.ac.in', 
+  port: 465,               
+  secure: true,            
   auth: {
     user: process.env.IITK_USERNAME, 
-    pass: process.env.IITK_PASSWORD 
+    pass: process.env.IITK_PASSWORD // Loaded from Vercel Env Vars
+  },
+  tls: {
+    rejectUnauthorized: false 
   }
 });
 
@@ -29,72 +34,52 @@ const handler = async (req, res) => {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method Not Allowed' });
 
   try {
+    // 1. 🔒 SECURITY: Verify Admin
     const authHeader = req.headers.authorization;
     if (!authHeader || !authHeader.startsWith('Bearer ')) return res.status(401).json({ error: 'Unauthorized' });
     const token = authHeader.split('Bearer ')[1];
     const decodedToken = await auth.verifyIdToken(token);
-    if (!ALLOWED_ADMINS.includes(decodedToken.email)) return res.status(403).json({ error: 'Unauthorized' });
-
+    if (!ALLOWED_ADMINS.includes(decodedToken.email)) {
+        return res.status(403).json({ error: 'Access Denied: Commanders Only' });
+    }
     const { quizId } = req.body; 
     if (!quizId) return res.status(400).json({ error: "Missing quizId" });
+    const mailingList = 'ee210@iitk.ac.in'; 
 
-    // 1. FAST FETCH
-    const [usersSnap, submissionsSnap] = await Promise.all([
-        db.collection('users').get(),
-        db.collection('submissions')
-          .where('quizId', '==', quizId)
-          .where('status', '==', 'COMPLETED')
-          .select('userId')
-          .get()
-    ]);
+    const info = await transporter.sendMail({
+        from: `"Mission Control" <${process.env.IITK_USERNAME}>`,
+        to: mailingList, 
+        subject: "⚠️ Mission Update: Quiz Active",
+        html: `
+        <div style="font-family: Arial, sans-serif; padding: 20px; border: 1px solid #ddd; border-radius: 10px; max-width: 600px; margin: auto;">
+            <h2 style="color: #d32f2f; margin-top: 0;">⚠️ Action Required</h2>
+            <p>Cadets,</p>
+            <p>A new quiz module <strong>(${quizId})</strong> is active in the arena.</p>
+            <p><strong>Login now to maintain your streak!</strong></p>
+            
+            <div style="margin: 25px 0;">
+                <a href="https://ee-arena.vercel.app" style="background-color: #000; color: #fff; padding: 12px 24px; text-decoration: none; border-radius: 5px; font-weight: bold; font-size: 16px;">Open Dashboard</a>
+            </div>
 
-    const doneUserIds = new Set();
-    submissionsSnap.forEach(doc => doneUserIds.add(doc.data().userId));
-
-    const pendingEmails = [];
-    usersSnap.forEach(doc => {
-      const user = doc.data();
-      if (user.email && !doneUserIds.has(doc.id)) pendingEmails.push(user.email);
+            <hr style="border: 0; border-top: 1px solid #eee; margin: 20px 0;">
+            
+            <p style="color: #666; font-size: 12px; font-style: italic;">
+                *Note: If you have already completed today's mission, please disregard this broadcast. Your submission has been recorded.*
+            </p>
+        </div>
+        `
     });
 
-    if (pendingEmails.length === 0) return res.status(200).json({ message: "Everyone has finished! 🎉" });
-
-    // 🟢 2. CREATE BATCHES (Internal Loop)
-    // We split the pending list into chunks of 90 to satisfy Gmail limits
-    const BATCH_SIZE = 90;
-    const batches = [];
-    for (let i = 0; i < pendingEmails.length; i += BATCH_SIZE) {
-        batches.push(pendingEmails.slice(i, i + BATCH_SIZE));
-    }
-
-    // 🟢 3. PARALLEL SEND
-    // We Map each batch to a promise and await them ALL at once.
-    // This executes in ~3 seconds total regardless of batch count.
-    const emailPromises = batches.map(batch => 
-        transporter.sendMail({
-            from: `"Mission Control" <${process.env.IITK_USERNAME}>`,
-            bcc: batch, 
-            subject: "⚠️ Mission Incomplete: Quiz Pending",
-            html: `
-            <div style="font-family: sans-serif; padding: 20px; border: 1px solid #ddd; border-radius: 10px;">
-                <h2 style="color: #d32f2f;">⚠️ Action Required</h2>
-                <p>Cadet,</p>
-                <p>You have not completed the active quiz yet.</p>
-                <p><strong>Login now to maintain your streak!</strong></p>
-                <br>
-                <a href="https://ee-arena.vercel.app" style="background-color: #000; color: #fff; padding: 10px 20px; text-decoration: none; border-radius: 5px;">Open Dashboard</a>
-            </div>
-            `
-        })
-    );
-
-    // Wait for all chunks to finish
-    await Promise.all(emailPromises);
-
-    res.status(200).json({ success: true, count: pendingEmails.length, batches: batches.length });
+    console.log(`✅ Broadcast sent to ${mailingList}: ${info.messageId}`);
+    
+    return res.status(200).json({ 
+        success: true, 
+        message: `Reminder Sent to all`,
+        id: info.messageId 
+    });
 
   } catch (error) {
-    console.error("Email Error:", error);
+    console.error("Broadcast Error:", error);
     res.status(500).json({ error: error.message });
   }
 };

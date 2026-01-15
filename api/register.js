@@ -23,9 +23,8 @@ const transporter = nodemailer.createTransport({
   port: 465,               
   secure: true,            
   auth: {
-    // If env var is 'mahirj23@iitk.ac.in', this becomes 'mahirj23'
-    user: 'mahirj23', 
-    pass: 'Mahir2006!' // Loaded from Vercel Env Vars
+    user: process.env.IITK_USERNAME, 
+    pass: process.env.IITK_PASSWORD 
   },
   tls: {
     rejectUnauthorized: false 
