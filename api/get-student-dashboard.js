@@ -178,7 +178,7 @@ async function syncLeaderboard(dbInstance) {
                     isProcessing: admin.firestore.FieldValue.delete()
                 });
             });
-
+            await batchMgr.commit();
         } catch (err) {
             console.error(`Error processing quiz ${quizDocSnapshot.id}`, err);
             await quizRef.update({ isProcessing: false }); 
