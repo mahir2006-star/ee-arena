@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useTheme } from '../ThemeContext';
 import { auth } from '../firebase'; 
@@ -17,7 +17,7 @@ export default function QuizPage() {
   // Progress State
   const [currentQ, setCurrentQ] = useState(0);
   const [timeLeft, setTimeLeft] = useState<number>(0);
-  const [endTime, setEndTime] = useState<number | null>(null); 
+  const [endTime, setEndTime] = useState<number | null>(null); // 🟢 NEW: Robust Timer
   const [answers, setAnswers] = useState<{[key: string]: any}>({}); 
   const [mode, setMode] = useState<QuizMode>('TAKE');
   
@@ -74,6 +74,7 @@ export default function QuizPage() {
         setQuestions(data.questions);
         setMode(data.mode as QuizMode);
         
+        // 🟢 FIX 1: Robust Timer Calculation
         if (data.mode === 'TAKE') {
             const serverSeconds = data.timeLeft || 0;
             setTimeLeft(serverSeconds);
@@ -96,6 +97,7 @@ export default function QuizPage() {
     init();
   }, [quizId, navigate]);
 
+  // 🟢 FIX 2: Secure Storage using User ID
   useEffect(() => {
     const user = auth.currentUser;
     if (!loading && mode === 'TAKE' && user) {
@@ -116,8 +118,24 @@ export default function QuizPage() {
     }
   }, [answers, mode, quizId]);
 
-  // 🟢 FIX 1: Wrap handleSubmit in useCallback to satisfy linter
-  const handleSubmit = useCallback(async (auto = false) => {
+  // 🟢 FIX 3: Timer Loop dependent on Absolute End Time
+  useEffect(() => {
+    if (loading || mode !== 'TAKE' || !endTime) return;
+    const timer = setInterval(() => {
+        const now = Date.now();
+        const diff = Math.ceil((endTime - now) / 1000);
+        if (diff <= 0) {
+            clearInterval(timer);
+            setTimeLeft(0);
+            handleSubmit(true); 
+        } else {
+            setTimeLeft(diff);
+        }
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [loading, mode, endTime]);
+
+  const handleSubmit = async (auto = false) => {
     if (mode !== 'TAKE') return;
     const user = auth.currentUser;
     if (!user) return;
@@ -171,24 +189,7 @@ export default function QuizPage() {
         alert(e.message || "Submission failed");
         setLoading(false);
     }
-  }, [answers, mode, navigate, quizId]); 
-
-  // 🟢 FIX 2: Add handleSubmit to dependency array
-  useEffect(() => {
-    if (loading || mode !== 'TAKE' || !endTime) return;
-    const timer = setInterval(() => {
-        const now = Date.now();
-        const diff = Math.ceil((endTime - now) / 1000);
-        if (diff <= 0) {
-            clearInterval(timer);
-            setTimeLeft(0);
-            handleSubmit(true); 
-        } else {
-            setTimeLeft(diff);
-        }
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [loading, mode, endTime, handleSubmit]);
+  };
 
   const formatTime = (s: number) => `${Math.floor(s / 60)}:${s % 60 < 10 ? '0' : ''}${s % 60}`;
   const handleAnswer = (val: any) => { if (mode === 'TAKE') setAnswers({ ...answers, [currentQ]: val }); };
@@ -210,11 +211,7 @@ export default function QuizPage() {
     return url;
   };
 
-  if (loading) return <div className="min-h-screen bg-slate-900 flex items-center justify-center text-white">Loading Mission...</div>;
-  if (questions.length === 0) return null; // Safety check
-
   const q = questions[currentQ];
-  if (!q) return null;
 
   const getPointsBadge = () => {
     const maxPoints = Number(q.points) || 1;
@@ -251,11 +248,16 @@ export default function QuizPage() {
     };
   };
   
+  if (loading) return <div className="min-h-screen bg-slate-900 flex items-center justify-center text-white">Loading Mission...</div>;
+  if (!q) return null;
+
   const isPDF = (url: string) => url?.toLowerCase().includes('.pdf');
   const hasMedia = q?.media && q.media.length > 0;
   const currentMediaUrl = hasMedia ? q.media[mediaIndex] : null;
   const pointBadge = getPointsBadge(); 
 
+  // ... (Rest of your Render JSX remains exactly the same) ...
+  // Paste your original JSX return block here.
   return (
     <div className="min-h-screen bg-gray-50 dark:bg-slate-900 transition-colors duration-500 font-sans flex flex-col">
       <header className={`px-6 py-4 flex justify-between items-center border-b sticky top-0 z-20 ${
@@ -316,24 +318,20 @@ export default function QuizPage() {
 
                 {hasMedia && (
                     <div className="mb-8 relative group mt-4 h-[400px] w-full bg-gray-100 dark:bg-slate-900 rounded-xl overflow-hidden flex items-center justify-center border border-slate-200 dark:border-slate-700">
+                        {/* 🟢 NEW: OPEN IN NEW TAB BUTTON */}
                         <a href={currentMediaUrl} target="_blank" rel="noreferrer" 
                            className="absolute top-4 right-4 z-20 bg-black/60 hover:bg-black/80 text-white text-xs font-bold px-3 py-1.5 rounded-full backdrop-blur-sm transition flex items-center gap-1 shadow-lg border border-white/20">
                             <span>Open Original ↗</span>
                         </a>
 
-                        {/* 🟢 FIX 3: Added title and alt tags */}
-                        {isPDF(currentMediaUrl) ? (
-                            <iframe src={currentMediaUrl} className="w-full h-full" title="Question Material PDF" />
-                        ) : (
-                            <img src={getOptimizedUrl(currentMediaUrl)} className="w-full h-full object-contain" alt="Question Material" />
-                        )}
-
+                        {isPDF(currentMediaUrl) ? <iframe src={currentMediaUrl} className="w-full h-full" /> : <img src={getOptimizedUrl(currentMediaUrl)} className="w-full h-full object-contain" />}
                         {q.media.length > 1 && (
                             <>
                                 <button onClick={() => setMediaIndex(i => i === 0 ? q.media.length - 1 : i - 1)} className="absolute left-4 p-2 bg-black/50 text-white rounded-full">←</button>
                                 <button onClick={() => setMediaIndex(i => i === q.media.length - 1 ? 0 : i + 1)} className="absolute right-4 p-2 bg-black/50 text-white rounded-full">→</button>
                             </>
                         )}
+                        {/* PDF Fallback Link */}
                         {isPDF(currentMediaUrl) && (
                             <div className="absolute bottom-4 right-4 z-10">
                                 <a href={currentMediaUrl} target="_blank" rel="noreferrer" className="bg-slate-900 text-white text-xs px-3 py-2 rounded-lg shadow hover:bg-black">
@@ -550,7 +548,7 @@ export default function QuizPage() {
                                   <iframe src={`https://docs.google.com/viewer?url=${encodeURIComponent(url)}&embedded=true`} className="w-full h-full" title={`Solution PDF ${index}`} />
                                 ) : (
                                   <div className="flex-1 bg-slate-50 dark:bg-slate-900/50 flex items-center justify-center overflow-hidden p-2">
-                                    <img src={optimizedUrl} alt={`Solution Step ${index + 1}`} className="max-w-full max-h-full object-contain rounded-lg shadow-sm" loading="lazy" />
+                                    <img src={optimizedUrl} alt={`Step ${index + 1}`} className="max-w-full max-h-full object-contain rounded-lg shadow-sm" loading="lazy" />
                                   </div>
                                 )}
                               </div>
