@@ -12,6 +12,13 @@ if (!admin.apps.length) {
 }
 const db = admin.firestore();
 
+// 🟢 CONFIGURATION: PAUSE STREAKS DATE RANGE
+// NOTE: Set 'END' to the day AFTER exams to give students a 1-day buffer to log back in!
+const MIDSEM_CONFIG = {
+    START: "2026-02-23", // YYYY-MM-DD (Inclusive)
+    END:   "2026-03-09"  // YYYY-MM-DD (Inclusive) - Keep this 1 day after exams end
+};
+
 // --- HELPER: SAFE BATCH MANAGER ---
 class BatchManager {
     constructor(db) {
@@ -47,54 +54,65 @@ async function syncLeaderboard(dbInstance) {
     const nowIST = new Date(nowJS.getTime() + IST_OFFSET);
     const todayDateStringIST = nowIST.toISOString().split('T')[0];
 
-    // Read-Before-Lock Optimization
-    const sysDocSnap = await sysRef.get();
-    let shouldRunDailySync = true;
-    if (sysDocSnap.exists && sysDocSnap.data().lastRun) {
-        const lastRunUTC = sysDocSnap.data().lastRun.toDate();
-        const lastRunIST = new Date(lastRunUTC.getTime() + IST_OFFSET);
-        if (lastRunIST.toISOString().split('T')[0] === todayDateStringIST) {
-            shouldRunDailySync = false;
+    // 🟢 PAUSE CHECK: Only run reset logic if today is NOT in the exam range
+    const isExamPause = (todayDateStringIST >= MIDSEM_CONFIG.START && todayDateStringIST <= MIDSEM_CONFIG.END);
+
+    if (isExamPause) {
+        console.log(`[Midsem Pause] Skipping streak reset for ${todayDateStringIST}`);
+    } else {
+        // --- ORIGINAL STREAK RESET LOGIC STARTS HERE ---
+        
+        // Read-Before-Lock Optimization
+        const sysDocSnap = await sysRef.get();
+        let shouldRunDailySync = true;
+        if (sysDocSnap.exists && sysDocSnap.data().lastRun) {
+            const lastRunUTC = sysDocSnap.data().lastRun.toDate();
+            const lastRunIST = new Date(lastRunUTC.getTime() + IST_OFFSET);
+            if (lastRunIST.toISOString().split('T')[0] === todayDateStringIST) {
+                shouldRunDailySync = false;
+            }
         }
-    }
 
-    if (shouldRunDailySync) {
-        try {
-            await dbInstance.runTransaction(async (t) => {
-                const sysDoc = await t.get(sysRef);
-                let lastRunDateStringIST = "";
-                if (sysDoc.exists && sysDoc.data().lastRun) {
-                    const lastRunUTC = sysDoc.data().lastRun.toDate();
-                    const lastRunIST = new Date(lastRunUTC.getTime() + IST_OFFSET);
-                    lastRunDateStringIST = lastRunIST.toISOString().split('T')[0];
-                }
-                if (lastRunDateStringIST === todayDateStringIST) return;
+        if (shouldRunDailySync) {
+            try {
+                await dbInstance.runTransaction(async (t) => {
+                    const sysDoc = await t.get(sysRef);
+                    let lastRunDateStringIST = "";
+                    if (sysDoc.exists && sysDoc.data().lastRun) {
+                        const lastRunUTC = sysDoc.data().lastRun.toDate();
+                        const lastRunIST = new Date(lastRunUTC.getTime() + IST_OFFSET);
+                        lastRunDateStringIST = lastRunIST.toISOString().split('T')[0];
+                    }
+                    if (lastRunDateStringIST === todayDateStringIST) return;
 
-                t.set(sysRef, { lastRun: now }, { merge: true });
+                    t.set(sysRef, { lastRun: now }, { merge: true });
 
-                const todayMidnightIST_Millis = Date.UTC(nowIST.getUTCFullYear(), nowIST.getUTCMonth(), nowIST.getUTCDate());
-                const yesterdayMidnightIST_Millis = todayMidnightIST_Millis - (24 * 60 * 60 * 1000);
-                const queryCutoffDate = new Date(yesterdayMidnightIST_Millis - IST_OFFSET);
+                    const todayMidnightIST_Millis = Date.UTC(nowIST.getUTCFullYear(), nowIST.getUTCMonth(), nowIST.getUTCDate());
+                    const yesterdayMidnightIST_Millis = todayMidnightIST_Millis - (24 * 60 * 60 * 1000);
+                    const queryCutoffDate = new Date(yesterdayMidnightIST_Millis - IST_OFFSET);
 
-                const staleUsersSnap = await dbInstance.collection('users')
-                    .where('currentStreak', '>', 0)
-                    .where('lastActiveDate', '<', queryCutoffDate.toISOString()) 
-                    .get();
+                    const staleUsersSnap = await dbInstance.collection('users')
+                        .where('currentStreak', '>', 0)
+                        .where('lastActiveDate', '<', queryCutoffDate.toISOString()) 
+                        .get();
 
-                if (!staleUsersSnap.empty) {
-                    const resetBatch = dbInstance.batch();
-                    let count = 0;
-                    staleUsersSnap.docs.forEach(doc => {
-                        resetBatch.update(doc.ref, { currentStreak: 0, archivedStreak: doc.data().currentStreak });
-                        count++;
-                    });
-                    if (count > 0) await resetBatch.commit();
-                }
-            });
-        } catch (e) { console.warn("Daily Sync Contention:", e.message); }
+                    if (!staleUsersSnap.empty) {
+                        const resetBatch = dbInstance.batch();
+                        let count = 0;
+                        staleUsersSnap.docs.forEach(doc => {
+                            resetBatch.update(doc.ref, { currentStreak: 0, archivedStreak: doc.data().currentStreak });
+                            count++;
+                        });
+                        if (count > 0) await resetBatch.commit();
+                    }
+                });
+            } catch (e) { console.warn("Daily Sync Contention:", e.message); }
+        }
+        // --- ORIGINAL STREAK RESET LOGIC ENDS HERE ---
     }
 
     // 2. QUIZ PROCESSING LOGIC (OPTIMIZED: Bulk Reads)
+    // (This runs regardless of the exam pause)
     const BUFFER_MINUTES = 10;
     const processingCutoff = admin.firestore.Timestamp.fromMillis(now.toMillis() - (BUFFER_MINUTES * 60 * 1000));
 
@@ -128,13 +146,10 @@ async function syncLeaderboard(dbInstance) {
             }
 
             // --- BULK FETCH OPTIMIZATION START ---
-            // This prevents "N+1" reads. We fetch all relevant users in one go.
             const userIds = [...new Set(subsSnap.docs.map(doc => doc.data().userId))];
             
-            // Firestore 'IN' query allows max 10, so we use getAll for exact IDs
             const userRefs = userIds.map(uid => dbInstance.collection('users').doc(uid));
             
-            // Safety check: getAll requires at least one ref
             let userMap = new Map();
             if (userRefs.length > 0) {
                 const userSnapshots = await dbInstance.getAll(...userRefs);
@@ -146,7 +161,7 @@ async function syncLeaderboard(dbInstance) {
 
             for (const subDoc of subsSnap.docs) {
                 const { userId, score, submittedAt, status } = subDoc.data();
-                const userDoc = userMap.get(userId); // Instant lookup from memory
+                const userDoc = userMap.get(userId);
 
                 if(userDoc) {
                       if (status === 'COMPLETED') {
